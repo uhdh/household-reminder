@@ -257,6 +257,14 @@ export default async function SpendingPage({
                         autoOpen={reviewMode && t.id === autoOpenTxnId}
                         readOnly={readOnly}
                       />
+                      {t.aiClassified && (
+                        <span
+                          title="AI(Claude)가 고른 분류예요. 틀리면 카테고리를 바꿔 주세요."
+                          className="rounded-r1 bg-bg-neutral-weak px-1.5 py-0.5 text-[10px] font-semibold text-fg-brand"
+                        >
+                          AI 분류
+                        </span>
+                      )}
                       {rawCategory !== displayedCategory && <span className="text-[10px] text-ink-muted/70">원본: {rawCategory}</span>}
                       {flowFilter === "excluded" && (
                         <span className="rounded-r1 bg-bg-neutral-weak px-1.5 py-0.5 text-[10px] font-medium text-ink-muted">

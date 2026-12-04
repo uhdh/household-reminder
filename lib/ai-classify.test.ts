@@ -6,7 +6,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import { eq, sql } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
 import { budgetCategories, categoryKeywordRules, categoryMappings, transactions } from "@/lib/finance-db";
-import { classifyUncategorizedWithAi, type AiClassifier } from "./ai-classify";
+import { classifyUncategorizedWithAi, evaluateAiAccuracy, type AiClassifier } from "./ai-classify";
 import { rederiveTransactions } from "./rederive-transactions";
 
 const HOUSEHOLD_ID = "00000000-0000-4000-8000-000000000001";
@@ -164,5 +164,39 @@ describe("classifyUncategorizedWithAi", () => {
     await rederiveTransactions(db, HOUSEHOLD_ID);
     [row] = await db.select().from(transactions);
     expect(row).toMatchObject({ stdCategory: "관리비", aiClassified: false });
+  });
+});
+
+describe("evaluateAiAccuracy", () => {
+  test("직접 고친 거래를 가맹점마다 한 건씩 채점하고, 같은 가맹점은 예시에서 빼며, DB는 바꾸지 않는다", async () => {
+    const db = await setup();
+    await db.insert(transactions).values([
+      txnRow({ description: "아파트관리비", stdCategory: "관리비", categoryLocked: true }),
+      txnRow({ description: "아파트관리비", stdCategory: "관리비", categoryLocked: true, txnDate: "2026-08-22" }),
+      txnRow({ description: "동네김밥", stdCategory: "관리비", categoryLocked: true }),
+      txnRow({ description: "모르는사람", stdCategory: "식비", categoryLocked: true }),
+      txnRow({ description: "자동분류", stdCategory: "식비" }),
+    ]);
+    const before = await db.select().from(transactions);
+    let exampleMerchants: string[] = [];
+    const classifier: AiClassifier = async (candidates, categories, examples) => {
+      exampleMerchants = examples.map((e) => e.description);
+      return fakeClassifier([])(candidates, categories, examples);
+    };
+    const report = await evaluateAiAccuracy(db, HOUSEHOLD_ID, undefined, classifier);
+
+    expect(report).toMatchObject({ total: 3, correct: 1, unsure: 1, failed: false });
+    expect(report.mismatches).toEqual([{ description: "동네김밥", amount: -250000, expected: "관리비", predicted: "식비" }]);
+    expect(exampleMerchants).toEqual(["자동분류"]);
+    expect(await db.select().from(transactions)).toEqual(before);
+  });
+
+  test("요청이 실패하면 failed", async () => {
+    const db = await setup();
+    await db.insert(transactions).values([txnRow({ stdCategory: "관리비", categoryLocked: true })]);
+    const failing: AiClassifier = async () => {
+      throw new Error("network");
+    };
+    expect(await evaluateAiAccuracy(db, HOUSEHOLD_ID, undefined, failing)).toMatchObject({ total: 1, failed: true });
   });
 });

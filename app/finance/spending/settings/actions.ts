@@ -9,7 +9,7 @@ import { requireHousehold } from "@/lib/require-household";
 import { escapeIlikePattern, rederiveTransactions, type CategoryTransition } from "@/lib/rederive-transactions";
 import { applyHouseholdTransferPairs } from "@/lib/household-transfer-pairs";
 import { visibleToViewer } from "@/lib/spending-private";
-import { classifyUncategorizedWithAi, isAiClassifyEnabled } from "@/lib/ai-classify";
+import { classifyUncategorizedWithAi, evaluateAiAccuracy, isAiClassifyEnabled, type AiAccuracyReport } from "@/lib/ai-classify";
 
 const VALID_TXN_TYPES = new Set(["수입", "지출", "이체"]);
 const VALID_KINDS = new Set(["고정비", "변동비", "고정수입", "변동수입"]);
@@ -213,6 +213,17 @@ export async function aiClassifyAction(): Promise<AiClassifyState> {
   const { attempted, classified } = await classifyUncategorizedWithAi(db, householdId, visibleToViewer(personId));
   revalidatePath("/finance/spending", "layout");
   return { attempted, classified };
+}
+
+export type AiAccuracyState = { report?: AiAccuracyReport; error?: string };
+
+// 설정의 "AI 정확도 점검" 버튼. 조회자가 볼 수 있는 직접 고친 거래로 AI 분류를 채점한다(DB는 바꾸지 않는다).
+export async function aiAccuracyAction(): Promise<AiAccuracyState> {
+  const { householdId, personId } = await requireHousehold();
+  if (!isAiClassifyEnabled()) return { error: "AI 분류를 쓰려면 서버에 ANTHROPIC_API_KEY를 설정해야 해요." };
+  const report = await evaluateAiAccuracy(getDb(), householdId, visibleToViewer(personId));
+  if (report.failed) return { error: "AI 요청이 실패했어요. 잠시 뒤 다시 시도해 주세요." };
+  return { report };
 }
 
 const KIND_FIELD_PREFIX = "kind:";

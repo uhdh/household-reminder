@@ -126,6 +126,45 @@ export const claudeClassifier: AiClassifier = async (candidates, categories, exa
   return out;
 };
 
+/**
+ * 이 가구의 카테고리 목록과, 가맹점(적요)마다 한 건씩 뽑은 분류 예시(직접 고친 것 먼저). excludeMerchants에 든
+ * 가맹점은 예시에서 뺀다(정확도 점검에서 정답을 예시로 흘리지 않기 위해).
+ */
+async function loadClassificationContext(db: AppDb, householdId: string, excludeMerchants?: Set<string>) {
+  const [categoryRows, exampleRows] = await Promise.all([
+    db
+      .select({ name: budgetCategories.name, kind: budgetCategories.kind })
+      .from(budgetCategories)
+      .where(eq(budgetCategories.householdId, householdId)),
+    db
+      .select({
+        txnType: transactions.txnType,
+        description: transactions.description,
+        stdCategory: transactions.stdCategory,
+        categoryLocked: transactions.categoryLocked,
+      })
+      .from(transactions)
+      .where(and(eq(transactions.householdId, householdId), isNotNull(transactions.stdCategory), isNotNull(transactions.description)))
+      .orderBy(desc(transactions.categoryLocked), desc(transactions.txnDate))
+      .limit(EXAMPLE_LIMIT * 10),
+  ]);
+
+  // 가맹점(적요)마다 한 건씩만 예시로 보낸다.
+  const examples: AiExample[] = [];
+  const seenMerchants = new Set<string>();
+  for (const row of exampleRows) {
+    const merchant = suggestKeywordFromDescription(row.description);
+    if (!merchant || !row.stdCategory || seenMerchants.has(`${row.txnType}|${merchant}`)) continue;
+    if (excludeMerchants?.has(merchant)) continue;
+    // 매핑이 자동으로 넣은 "기타"는 습관이 아니므로 예시로 쓰지 않는다(직접 "기타"로 고친 것만 쓴다).
+    if (row.stdCategory === CATCH_ALL_CATEGORY && !row.categoryLocked) continue;
+    seenMerchants.add(`${row.txnType}|${merchant}`);
+    examples.push({ txnType: row.txnType, description: merchant, stdCategory: row.stdCategory });
+    if (examples.length >= EXAMPLE_LIMIT) break;
+  }
+  return { categoryRows, examples };
+}
+
 /** attempted: AI에 보낸 거래 수, classified: 카테고리가 실제로 바뀐 거래 수. */
 export type AiClassifySummary = { attempted: number; classified: number; skipped?: "disabled" };
 
@@ -168,38 +207,9 @@ export async function classifyUncategorizedWithAi(
     .limit(MAX_ROWS_PER_RUN);
   if (rows.length === 0) return { attempted: 0, classified: 0 };
 
-  const [categoryRows, exampleRows] = await Promise.all([
-    db
-      .select({ name: budgetCategories.name, kind: budgetCategories.kind })
-      .from(budgetCategories)
-      .where(eq(budgetCategories.householdId, householdId)),
-    db
-      .select({
-        txnType: transactions.txnType,
-        description: transactions.description,
-        stdCategory: transactions.stdCategory,
-        categoryLocked: transactions.categoryLocked,
-      })
-      .from(transactions)
-      .where(and(eq(transactions.householdId, householdId), isNotNull(transactions.stdCategory), isNotNull(transactions.description)))
-      .orderBy(desc(transactions.categoryLocked), desc(transactions.txnDate))
-      .limit(EXAMPLE_LIMIT * 5),
-  ]);
+  const { categoryRows, examples } = await loadClassificationContext(db, householdId);
   if (categoryRows.length === 0) return { attempted: rows.length, classified: 0 };
   const allowed = new Set([...categoryRows.map((c) => c.name), EXCLUDED_CATEGORY]);
-
-  // 가맹점(적요)마다 한 건씩만 예시로 보낸다.
-  const examples: AiExample[] = [];
-  const seenMerchants = new Set<string>();
-  for (const row of exampleRows) {
-    const merchant = suggestKeywordFromDescription(row.description);
-    if (!merchant || !row.stdCategory || seenMerchants.has(`${row.txnType}|${merchant}`)) continue;
-    // 매핑이 자동으로 넣은 "기타"는 습관이 아니므로 예시로 쓰지 않는다(직접 "기타"로 고친 것만 쓴다).
-    if (row.stdCategory === CATCH_ALL_CATEGORY && !row.categoryLocked) continue;
-    seenMerchants.add(`${row.txnType}|${merchant}`);
-    examples.push({ txnType: row.txnType, description: merchant, stdCategory: row.stdCategory });
-    if (examples.length >= EXAMPLE_LIMIT) break;
-  }
 
   const candidates: AiCandidate[] = rows.map((r) => ({
     txnType: r.txnType,
@@ -288,4 +298,104 @@ export async function classifyUncategorizedWithAi(
       );
   }
   return { attempted: rows.length, classified };
+}
+
+const EVAL_SAMPLE_SIZE = 60;
+
+export type AiAccuracyReport = {
+  total: number;
+  correct: number;
+  /** AI가 "미분류"(판단 보류)로 둔 수. 실제 분류에서는 그대로 남으므로 틀린 것과 따로 센다. */
+  unsure: number;
+  failed: boolean;
+  mismatches: { description: string; amount: number; expected: string; predicted: string }[];
+};
+
+/**
+ * AI 분류 정확도 점검(DB는 읽기만 한다). 사용자가 직접 고친(잠긴) 거래를 가맹점마다 한 건씩 최대 60건 골라
+ * 정답(현재 분류)을 숨기고 AI에게 맡긴 뒤 비교한다. 같은 가맹점은 예시에서 빼서, AI가 처음 보는 가맹점을
+ * 얼마나 맞히는지 잰다 - 실제로 AI가 맡는 거래(규칙·이력으로 못 잡은 것)와 같은 조건이다.
+ */
+export async function evaluateAiAccuracy(
+  db: AppDb,
+  householdId: string,
+  candidateFilter?: SQL,
+  classifier: AiClassifier = claudeClassifier
+): Promise<AiAccuracyReport> {
+  const empty: AiAccuracyReport = { total: 0, correct: 0, unsure: 0, failed: false, mismatches: [] };
+  const lockedRows = await db
+    .select({
+      txnType: transactions.txnType,
+      category: transactions.category,
+      subcategory: transactions.subcategory,
+      description: transactions.description,
+      amount: transactions.amount,
+      paymentMethod: transactions.paymentMethod,
+      stdCategory: transactions.stdCategory,
+    })
+    .from(transactions)
+    .where(
+      and(
+        eq(transactions.householdId, householdId),
+        eq(transactions.categoryLocked, true),
+        isNotNull(transactions.stdCategory),
+        isNotNull(transactions.description),
+        eq(transactions.isInternalTransfer, false),
+        candidateFilter
+      )
+    )
+    .orderBy(desc(transactions.txnDate))
+    .limit(EVAL_SAMPLE_SIZE * 10);
+
+  const sample: typeof lockedRows = [];
+  const sampleMerchants = new Set<string>();
+  for (const row of lockedRows) {
+    const merchant = suggestKeywordFromDescription(row.description);
+    if (!merchant || sampleMerchants.has(merchant)) continue;
+    sampleMerchants.add(merchant);
+    sample.push(row);
+    if (sample.length >= EVAL_SAMPLE_SIZE) break;
+  }
+  if (sample.length === 0) return empty;
+
+  const { categoryRows, examples } = await loadClassificationContext(db, householdId, sampleMerchants);
+  const allowed = new Set([...categoryRows.map((c) => c.name), EXCLUDED_CATEGORY]);
+  const graded = sample.filter((row) => allowed.has(row.stdCategory!));
+  if (graded.length === 0) return empty;
+
+  let predictions: (string | null)[];
+  try {
+    predictions = await classifier(
+      graded.map((r) => ({
+        txnType: r.txnType,
+        category: r.category,
+        subcategory: r.subcategory,
+        description: r.description,
+        amount: Number(r.amount),
+        paymentMethod: r.paymentMethod,
+      })),
+      categoryRows,
+      examples
+    );
+  } catch (error) {
+    console.error("[ai-classify] 정확도 점검 요청 실패", error);
+    return { ...empty, total: graded.length, failed: true };
+  }
+
+  const report: AiAccuracyReport = { ...empty, total: graded.length };
+  graded.forEach((row, i) => {
+    // 목록에 없는 답은 실제 분류에서도 버려지므로(미분류로 남음) 판단 보류로 센다.
+    const raw = predictions[i] ?? null;
+    const predicted = raw && allowed.has(raw) ? raw : null;
+    if (predicted === row.stdCategory) report.correct++;
+    else if (predicted === null) report.unsure++;
+    else
+      report.mismatches.push({
+        description: row.description ?? "",
+        amount: Number(row.amount),
+        expected: row.stdCategory!,
+        predicted,
+      });
+  });
+  return report;
 }
