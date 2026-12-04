@@ -21,6 +21,7 @@ import { getOrCreateActiveUploadId } from "@/lib/manual-upload";
 import { applyVoucherPurchaseExclusion } from "@/lib/voucher-exclusion";
 import { loadCategoryDerivationContext } from "@/lib/rederive-transactions";
 import { applyHouseholdTransferPairs } from "@/lib/household-transfer-pairs";
+import { classifyUncategorizedWithAi } from "@/lib/ai-classify";
 import { currentMonthStartKst, trimToCompletedMonths } from "@/lib/completed-months";
 
 // neon-http는 요청 하나에 실어보낼 수 있는 페이로드 크기에 한도가 있어
@@ -197,12 +198,15 @@ async function importFile(formData: FormData, context: HouseholdContext, file: F
     // 가구 단위 계좌이동 짝짓기(배우자 간 이체 등)는 rederive 성격의 std_category/included 재계산이
     // 끝난 뒤에 실행해야 한다(household-transfer-pairs.ts 순서 계약 참고).
     const { pairs } = await applyHouseholdTransferPairs(db, householdId);
+    // 규칙·매핑·이력으로도 미분류로 남은 이번 업로드 거래는 AI로 분류한다(API 키가 없으면 건너뜀, 실패해도 업로드는 성공).
+    const ai = await classifyUncategorizedWithAi(db, householdId, eq(transactions.uploadId, uploadId));
     const exclusionSuffix = excludedCount > 0 ? `, 서울페이 상품권 구매 출금 ${excludedCount}건 집계 제외` : "";
     const classifiedSuffix = classifiedCount > 0 ? `, 자동 분류 ${classifiedCount}건` : "";
     const pairSuffix = pairs > 0 ? `, 내 계좌 이동 ${pairs}쌍 제외` : "";
+    const aiSuffix = ai.classified > 0 ? `, AI 분류 ${ai.classified}건` : "";
     const skippedSuffix = skippedCount > 0 ? `, 이미 올린 기간 거래 ${skippedCount}건은 기존 내역 유지` : "";
     const currentMonthSuffix = currentMonthSkipped > 0 ? `, 진행 중인 이번 달 거래 ${currentMonthSkipped}건은 다음 달에 반영` : "";
-    summary = `${displayName}님 자산 ${parsed.assetItems.length}건, 거래내역 ${newTransactions.length}건 추가${skippedSuffix}${currentMonthSuffix}${exclusionSuffix}${classifiedSuffix}${pairSuffix}`;
+    summary = `${displayName}님 자산 ${parsed.assetItems.length}건, 거래내역 ${newTransactions.length}건 추가${skippedSuffix}${currentMonthSuffix}${exclusionSuffix}${classifiedSuffix}${aiSuffix}${pairSuffix}`;
     if (emailId) await finishImportEmail(emailId, "imported");
   } catch (error) {
     if (emailId) await finishImportEmail(emailId, "failed");

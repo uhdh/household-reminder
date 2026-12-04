@@ -23,7 +23,7 @@ describe("exportTransactionsToExcel", () => {
         included: true,
         isInternalTransfer: false,
         beneficiary: "husband",
-        categoryLocked: false, isPrivate: false,
+        categoryLocked: false, isPrivate: false, aiClassified: false,
       },
       {
         id: "tx-2",
@@ -42,7 +42,7 @@ describe("exportTransactionsToExcel", () => {
         included: true,
         isInternalTransfer: false,
         beneficiary: "wife",
-        categoryLocked: false, isPrivate: false,
+        categoryLocked: false, isPrivate: false, aiClassified: false,
       },
     ];
 
@@ -111,6 +111,7 @@ describe("exportTransactionsToExcel", () => {
       beneficiary: "husband",
       categoryLocked: false,
       isPrivate: true,
+      aiClassified: false,
     };
     const names = new Map([["husband", "남편"]]);
     const readRow = async (rows: (Txn & { masked?: boolean })[]) => {

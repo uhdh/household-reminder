@@ -22,6 +22,7 @@ function makeTxn(overrides: Partial<Txn> = {}): Txn {
     beneficiary: "husband",
     categoryLocked: false,
     isPrivate: true,
+    aiClassified: false,
     ...overrides,
   };
 }

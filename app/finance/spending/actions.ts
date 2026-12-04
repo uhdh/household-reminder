@@ -145,7 +145,7 @@ async function applyStdCategoryToTransaction(
   const editable = and(eq(transactions.id, txnId), eq(transactions.householdId, householdId), visibleToViewer(viewerPersonId));
 
   if (stdCategory === null) {
-    await db.update(transactions).set({ categoryLocked: false }).where(editable);
+    await db.update(transactions).set({ categoryLocked: false, aiClassified: false }).where(editable);
     await rederiveTransactions(db, householdId, and(eq(transactions.id, txnId), visibleToViewer(viewerPersonId)));
     return;
   }
@@ -168,7 +168,7 @@ async function applyStdCategoryToTransaction(
       : transaction.stdCategory === "자산수정" && stdCategory
         ? !transaction.isInternalTransfer
         : transaction.included;
-  await db.update(transactions).set({ stdCategory, included, categoryLocked: true }).where(editable);
+  await db.update(transactions).set({ stdCategory, included, categoryLocked: true, aiClassified: false }).where(editable);
 }
 
 export async function updateTransactionCategoryAction(formData: FormData) {

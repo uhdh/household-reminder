@@ -130,13 +130,14 @@ export async function rederiveTransactions(
       stdCategory: transactions.stdCategory,
       included: transactions.included,
       isInternalTransfer: transactions.isInternalTransfer,
+      aiClassified: transactions.aiClassified,
     })
     .from(transactions)
     .where(and(eq(transactions.householdId, householdId), isCandidateCondition));
 
   // (새 std_category, 새 included) 조합별로 바뀐 행의 id를 묶는다. std_category는 null일 수
   // 있어 Map 키에 그대로 못 쓰므로, 널을 구분 가능한 리터럴로 치환해 키를 만든다.
-  const buckets = new Map<string, { stdCategory: string | null; included: boolean; ids: string[] }>();
+  const buckets = new Map<string, { stdCategory: string | null; included: boolean; aiClassified: boolean; ids: string[] }>();
   const transitionTally = new Map<string, { from: string | null; to: string | null; count: number }>();
   let categoryChanged = 0;
   let reclassified = 0;
@@ -153,10 +154,13 @@ export async function rederiveTransactions(
       amount: Number(row.amount),
       paymentMethod: row.paymentMethod,
     };
-    const stdCategory = mapStdCategory(pseudo, mappingIndex, ruleIndex, keywordRules, { history, historyFirst: false });
+    const ruleCategory = mapStdCategory(pseudo, mappingIndex, ruleIndex, keywordRules, { history, historyFirst: false });
+    // 규칙으로는 여전히 미분류인 AI 분류 거래는 AI 분류를 그대로 둔다. 규칙이 생기면 규칙이 이기고 AI 표시가 풀린다.
+    const aiClassified = ruleCategory === null && row.aiClassified && row.stdCategory !== null;
+    const stdCategory = aiClassified ? row.stdCategory : ruleCategory;
     const included = stdCategory !== "자산수정" && computeIncluded(pseudo, isTransferCandidate(pseudo), row.isInternalTransfer);
 
-    if (stdCategory !== row.stdCategory || included !== row.included) {
+    if (stdCategory !== row.stdCategory || included !== row.included || aiClassified !== row.aiClassified) {
       if (stdCategory !== row.stdCategory) {
         categoryChanged++;
         if (row.stdCategory === null && stdCategory !== null) reclassified++;
@@ -168,10 +172,10 @@ export async function rederiveTransactions(
       }
       if (included !== row.included) includedChanged++;
 
-      const key = `${stdCategory ?? "\u0000"}|${included}`;
+      const key = `${stdCategory ?? "\u0000"}|${included}|${aiClassified}`;
       let bucket = buckets.get(key);
       if (!bucket) {
-        bucket = { stdCategory, included, ids: [] };
+        bucket = { stdCategory, included, aiClassified, ids: [] };
         buckets.set(key, bucket);
       }
       bucket.ids.push(row.id);
@@ -185,7 +189,7 @@ export async function rederiveTransactions(
         const chunk = bucket.ids.slice(i, i + UPDATE_CHUNK_SIZE);
         await db
           .update(transactions)
-          .set({ stdCategory: bucket.stdCategory, included: bucket.included })
+          .set({ stdCategory: bucket.stdCategory, included: bucket.included, aiClassified: bucket.aiClassified })
           .where(and(eq(transactions.householdId, householdId), inArray(transactions.id, chunk)));
         changed += chunk.length;
       }

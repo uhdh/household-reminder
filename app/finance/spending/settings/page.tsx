@@ -21,6 +21,8 @@ import { cancelInviteAction } from "./members-actions";
 import { CreateInviteForm } from "./create-invite-form";
 import { DeleteHouseholdForm, LeaveHouseholdForm } from "./danger-zone";
 import { RederiveCard } from "./rederive-card";
+import { AiClassifyCard } from "./ai-classify-card";
+import { isAiClassifyEnabled } from "@/lib/ai-classify";
 import { UploadForm } from "@/app/finance/upload/upload-form";
 import { EmailInbox } from "@/app/finance/upload/email-inbox";
 import { getImportInbox } from "@/lib/import-email";
@@ -141,6 +143,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       {activeTab === "unmapped" && (
         <div className="space-y-6">
           <RederiveCard />
+          <AiClassifyCard enabled={isAiClassifyEnabled()} />
           {unmapped.length > 0 ? (
             <div className="seed-card bg-bg-critical-weak p-5 shadow-none sm:p-7">
               <h2 className="mb-1 text-[18px] font-extrabold text-fg-critical">매핑되지 않은 카테고리 ({unmapped.length}건)</h2>

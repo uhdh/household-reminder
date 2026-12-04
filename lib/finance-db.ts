@@ -173,6 +173,9 @@ export const transactions = pgTable("transactions", {
   // "나만 보기": true면 같은 가구의 다른 구성원에게는 날짜와 "비공개 거래"만 보이고 금액·내용은 숨겨진다
   // (합계·예산 집계에는 포함). 조회 계층(lib/spending-private.ts)이 마스킹한다.
   isPrivate: boolean("is_private").notNull().default(false),
+  // 규칙·매핑·이력으로 분류되지 않아 AI(Claude)가 채운 분류면 true. rederiveTransactions가 규칙으로 다시
+  // 계산해도 결과가 미분류(null)일 때는 AI 분류를 지우지 않는다(규칙이 생기면 규칙이 이긴다).
+  aiClassified: boolean("ai_classified").notNull().default(false),
 });
 
 // 뱅크샐러드 원본 (타입, 대분류, 소분류) 조합을 표준카테고리로 정규화하는 매핑 테이블. 수기로 관리한다.

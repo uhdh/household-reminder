@@ -9,6 +9,7 @@ import { requireHousehold } from "@/lib/require-household";
 import { escapeIlikePattern, rederiveTransactions, type CategoryTransition } from "@/lib/rederive-transactions";
 import { applyHouseholdTransferPairs } from "@/lib/household-transfer-pairs";
 import { visibleToViewer } from "@/lib/spending-private";
+import { classifyUncategorizedWithAi, isAiClassifyEnabled } from "@/lib/ai-classify";
 
 const VALID_TXN_TYPES = new Set(["수입", "지출", "이체"]);
 const VALID_KINDS = new Set(["고정비", "변동비", "고정수입", "변동수입"]);
@@ -200,6 +201,18 @@ export async function rederivePreviewAction(): Promise<RederiveState> {
   const summary = await rederiveTransactions(db, householdId, visibleToViewer(personId), { dryRun: true });
   const { pairs } = await applyHouseholdTransferPairs(db, householdId, { dryRun: true });
   return { ...summary, pairs };
+}
+
+export type AiClassifyState = { attempted?: number; classified?: number; error?: string };
+
+// 설정의 "AI로 미분류 분류" 버튼. 조회자가 볼 수 있는 행(공개 + 본인 결제) 중 미분류만 AI에 맡긴다.
+export async function aiClassifyAction(): Promise<AiClassifyState> {
+  const { householdId, personId } = await requireHousehold();
+  if (!isAiClassifyEnabled()) return { error: "AI 분류를 쓰려면 서버에 ANTHROPIC_API_KEY를 설정해야 해요." };
+  const db = getDb();
+  const { attempted, classified } = await classifyUncategorizedWithAi(db, householdId, visibleToViewer(personId));
+  revalidatePath("/finance/spending/settings");
+  return { attempted, classified };
 }
 
 const KIND_FIELD_PREFIX = "kind:";

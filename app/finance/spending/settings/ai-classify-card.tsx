@@ -1,0 +1,43 @@
+"use client";
+
+import { useActionState } from "react";
+import { ActionButton, FeedbackMessage } from "@/components/ui";
+import { aiClassifyAction, type AiClassifyState } from "./actions";
+
+const initialState: AiClassifyState = {};
+
+// 규칙·매핑으로도 미분류로 남은 거래를 AI(Claude)에게 맡기는 카드. 새로 올리는 거래는 업로드 때 자동으로 분류되고,
+// 이 버튼은 이미 쌓여 있는 미분류 거래용이다. AI가 고른 분류도 직접 고치면 그 분류가 우선한다.
+export function AiClassifyCard({ enabled }: { enabled: boolean }) {
+  const [state, action, isPending] = useActionState(aiClassifyAction, initialState);
+
+  return (
+    <div className="seed-card p-5 shadow-none sm:p-7">
+      <h2 className="mb-1 text-[18px] font-extrabold text-ink">AI로 미분류 분류</h2>
+      <p className="mb-4 text-[14px] text-ink-muted">
+        규칙으로 분류되지 않은 거래를 AI가 이 가구의 카테고리와 지금까지의 분류를 보고 채워요. 확실하지 않은 거래는 미분류로
+        남겨요. 거래 적요·금액이 Anthropic(Claude)으로 전송돼요.
+      </p>
+
+      {!enabled && (
+        <FeedbackMessage tone="critical" className="mb-4">
+          서버에 ANTHROPIC_API_KEY가 설정되지 않아 지금은 쓸 수 없어요.
+        </FeedbackMessage>
+      )}
+      {state.error && <FeedbackMessage tone="critical" className="mb-4">{state.error}</FeedbackMessage>}
+      {state.attempted !== undefined && (
+        <FeedbackMessage tone="positive" className="mb-4">
+          {state.attempted === 0
+            ? "분류할 미분류 거래가 없습니다."
+            : `미분류 ${state.attempted}건 중 ${state.classified}건을 AI가 분류했습니다.`}
+        </FeedbackMessage>
+      )}
+
+      <form action={action}>
+        <ActionButton type="submit" className="min-h-11 px-4 py-2" disabled={!enabled || isPending}>
+          {isPending ? "분류하는 중..." : "AI로 분류하기"}
+        </ActionButton>
+      </form>
+    </div>
+  );
+}
