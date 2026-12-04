@@ -41,12 +41,15 @@ export function YearlyView({
   fixedCategories,
   variableCategories,
   annualCategory,
+  variableChartAction,
   children,
 }: {
   data: YearlyDatum[];
   fixedCategories: CategorySeries[];
   variableCategories: CategorySeries[];
   annualCategory: { name: string; values: number[] } | null;
+  /** 변동비 카테고리 차트 제목 옆에 놓을 동작(예: "기타"를 AI로 분류하는 버튼). */
+  variableChartAction?: ReactNode;
   children: ReactNode;
 }) {
   const [view, setView] = useState<"table" | "chart">("chart");
@@ -151,9 +154,12 @@ export function YearlyView({
           </div>
         </div>
         <div className="seed-card px-3 py-5 shadow-none sm:p-7">
-          <div className="mb-4">
-            <h2 className="text-[18px] font-extrabold text-ink">월별 변동비 카테고리</h2>
-            <p className="mt-1 text-[12px] text-ink-muted">월별 변동비를 카테고리별로 비교합니다.</p>
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 className="text-[18px] font-extrabold text-ink">월별 변동비 카테고리</h2>
+              <p className="mt-1 text-[12px] text-ink-muted">월별 변동비를 카테고리별로 비교합니다.</p>
+            </div>
+            {variableChartAction}
           </div>
           <div className="h-[300px] w-full">
             <ResponsiveContainer width="100%" height="100%">

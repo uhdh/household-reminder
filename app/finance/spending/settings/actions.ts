@@ -205,13 +205,13 @@ export async function rederivePreviewAction(): Promise<RederiveState> {
 
 export type AiClassifyState = { attempted?: number; classified?: number; error?: string };
 
-// 설정의 "AI로 미분류 분류" 버튼. 조회자가 볼 수 있는 행(공개 + 본인 결제) 중 미분류만 AI에 맡긴다.
+// 설정·연지출의 "AI로 분류" 버튼. 조회자가 볼 수 있는 행(공개 + 본인 결제) 중 미분류와 AI가 아직 안 본 "기타"를 AI에 맡긴다.
 export async function aiClassifyAction(): Promise<AiClassifyState> {
   const { householdId, personId } = await requireHousehold();
   if (!isAiClassifyEnabled()) return { error: "AI 분류를 쓰려면 서버에 ANTHROPIC_API_KEY를 설정해야 해요." };
   const db = getDb();
   const { attempted, classified } = await classifyUncategorizedWithAi(db, householdId, visibleToViewer(personId));
-  revalidatePath("/finance/spending/settings");
+  revalidatePath("/finance/spending", "layout");
   return { attempted, classified };
 }
 

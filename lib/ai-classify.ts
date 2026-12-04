@@ -1,13 +1,15 @@
 import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
-import { and, desc, eq, inArray, isNotNull, isNull, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, or, type SQL } from "drizzle-orm";
 import type { AppDb } from "@/lib/db";
 import { budgetCategories, transactions } from "@/lib/finance-db";
 import type { ParsedTransaction } from "@/lib/finance-parse/types";
+import { CATCH_ALL_CATEGORY } from "@/lib/rederive-transactions";
 import { computeIncluded, isTransferCandidate, suggestKeywordFromDescription } from "@/lib/spending-derive";
 
 /**
- * 규칙(키워드·결제수단)·매핑·분류 이력으로도 분류되지 않은(미분류) 거래를 Claude에게 맡긴다.
+ * 규칙(키워드·결제수단)·매핑·분류 이력으로도 분류되지 않은(미분류) 거래와, 기본 매핑이 뭉뚱그려 "기타"로 넣은
+ * 거래(뱅크샐러드 미분류 지출 등)를 Claude에게 맡긴다.
  * 이 가구의 카테고리 목록과 이미 분류된 거래 예시를 함께 보내, 그 중 하나를 고르게 한다(확신이 없으면 미분류로 둔다).
  * ANTHROPIC_API_KEY가 없으면 아무것도 하지 않는다. 결과는 ai_classified=true로 저장되어 이후
  * rederiveTransactions가 규칙으로 미분류일 때 지우지 않고, 사용자가 직접 고치면 그 분류가 이긴다.
@@ -21,6 +23,17 @@ const EXAMPLE_LIMIT = 80;
 // "집계 제외"(자산수정): 내 계좌끼리 옮긴 돈·카드대금처럼 수입/지출이 아닌 돈의 이동.
 const EXCLUDED_CATEGORY = "자산수정";
 const UNSURE = "미분류";
+
+/**
+ * AI가 볼 거래: 미분류이거나, 아직 AI가 보지 않은 "기타". AI가 본 "기타"는 ai_classified=true가 되어
+ * (더 맞는 카테고리를 못 찾았어도) 다시 보내지 않는다.
+ */
+function needsAiCondition() {
+  return or(
+    isNull(transactions.stdCategory),
+    and(eq(transactions.stdCategory, CATCH_ALL_CATEGORY), eq(transactions.aiClassified, false))
+  );
+}
 
 export type AiCandidate = {
   txnType: string;
@@ -52,6 +65,7 @@ const SYSTEM_PROMPT = `당신은 한국 가정의 가계부 거래를 분류합�
 - 이 가구가 이미 분류한 거래 예시가 있으면 그 습관을 최우선으로 따릅니다(같은 가맹점·비슷한 적요).
 - "${EXCLUDED_CATEGORY}"는 집계 제외입니다. 본인 계좌끼리 옮긴 돈, 카드대금 출금, 적금·투자 계좌로 옮긴 돈처럼 실제 수입·지출이 아닌 이체에만 씁니다.
 - 급여·월급이 들어온 이체는 수입 카테고리(예: 월급)로 분류합니다.
+- "${CATCH_ALL_CATEGORY}"는 다른 어떤 카테고리에도 맞지 않을 때만 고릅니다. 가맹점 이름으로 업종을 알 수 있으면(식당·카페→식비, 병원·약국→의료 등) 가장 가까운 카테고리를 고릅니다.
 - 적요만으로 판단하기 어려운 거래(예: 사람 이름만 있는 이체)는 억지로 고르지 말고 "${UNSURE}"로 둡니다.`;
 
 function buildSchema(names: string[]) {
@@ -112,10 +126,11 @@ export const claudeClassifier: AiClassifier = async (candidates, categories, exa
   return out;
 };
 
+/** attempted: AI에 보낸 거래 수, classified: 카테고리가 실제로 바뀐 거래 수. */
 export type AiClassifySummary = { attempted: number; classified: number; skipped?: "disabled" };
 
 /**
- * 가구의 미분류(std_category null, 직접 고치지 않음) 거래를 AI로 분류해 저장한다.
+ * 가구의 미분류(std_category null)·AI가 아직 보지 않은 "기타" 거래 중 직접 고치지 않은 것을 AI로 분류해 저장한다.
  * candidateFilter로 범위를 좁힌다(예: 방금 올린 업로드, 조회자가 볼 수 있는 행).
  * 실패해도 예외를 던지지 않고 0건으로 돌려준다 - 업로드 같은 본 작업을 막지 않기 위해서다.
  */
@@ -136,13 +151,14 @@ export async function classifyUncategorizedWithAi(
       description: transactions.description,
       amount: transactions.amount,
       paymentMethod: transactions.paymentMethod,
+      stdCategory: transactions.stdCategory,
       isInternalTransfer: transactions.isInternalTransfer,
     })
     .from(transactions)
     .where(
       and(
         eq(transactions.householdId, householdId),
-        isNull(transactions.stdCategory),
+        needsAiCondition(),
         eq(transactions.categoryLocked, false),
         eq(transactions.isInternalTransfer, false),
         candidateFilter
@@ -158,7 +174,12 @@ export async function classifyUncategorizedWithAi(
       .from(budgetCategories)
       .where(eq(budgetCategories.householdId, householdId)),
     db
-      .select({ txnType: transactions.txnType, description: transactions.description, stdCategory: transactions.stdCategory })
+      .select({
+        txnType: transactions.txnType,
+        description: transactions.description,
+        stdCategory: transactions.stdCategory,
+        categoryLocked: transactions.categoryLocked,
+      })
       .from(transactions)
       .where(and(eq(transactions.householdId, householdId), isNotNull(transactions.stdCategory), isNotNull(transactions.description)))
       .orderBy(desc(transactions.categoryLocked), desc(transactions.txnDate))
@@ -173,6 +194,8 @@ export async function classifyUncategorizedWithAi(
   for (const row of exampleRows) {
     const merchant = suggestKeywordFromDescription(row.description);
     if (!merchant || !row.stdCategory || seenMerchants.has(`${row.txnType}|${merchant}`)) continue;
+    // 매핑이 자동으로 넣은 "기타"는 습관이 아니므로 예시로 쓰지 않는다(직접 "기타"로 고친 것만 쓴다).
+    if (row.stdCategory === CATCH_ALL_CATEGORY && !row.categoryLocked) continue;
     seenMerchants.add(`${row.txnType}|${merchant}`);
     examples.push({ txnType: row.txnType, description: merchant, stdCategory: row.stdCategory });
     if (examples.length >= EXAMPLE_LIMIT) break;
@@ -190,11 +213,16 @@ export async function classifyUncategorizedWithAi(
   const batches: number[][] = [];
   for (let i = 0; i < rows.length; i += BATCH_SIZE) batches.push(rows.slice(i, i + BATCH_SIZE).map((_, j) => i + j));
   const predictions: (string | null)[] = rows.map(() => null);
+  // 응답을 받은 거래(요청이 실패한 배치는 false - 다음에 다시 보낸다).
+  const answered: boolean[] = rows.map(() => false);
   await Promise.all(
     batches.map(async (indexes) => {
       try {
         const result = await classifier(indexes.map((i) => candidates[i]), categoryRows, examples);
-        indexes.forEach((rowIndex, j) => (predictions[rowIndex] = result[j] ?? null));
+        indexes.forEach((rowIndex, j) => {
+          predictions[rowIndex] = result[j] ?? null;
+          answered[rowIndex] = true;
+        });
       } catch (error) {
         console.error("[ai-classify] 분류 요청 실패", error);
       }
@@ -203,9 +231,16 @@ export async function classifyUncategorizedWithAi(
 
   // (카테고리, 집계 포함 여부)별로 묶어 한 번에 UPDATE한다.
   const buckets = new Map<string, { stdCategory: string; included: boolean; ids: string[] }>();
+  // AI가 보고도 더 나은 카테고리를 못 찾은 "기타" - 카테고리는 그대로 두고 본 것으로만 표시한다.
+  const reviewedCatchAllIds: string[] = [];
   rows.forEach((row, i) => {
-    const stdCategory = predictions[i];
-    if (!stdCategory || !allowed.has(stdCategory)) return;
+    const predicted = predictions[i];
+    const stdCategory = predicted && allowed.has(predicted) ? predicted : null;
+    if (row.stdCategory === CATCH_ALL_CATEGORY && answered[i] && (stdCategory === null || stdCategory === CATCH_ALL_CATEGORY)) {
+      reviewedCatchAllIds.push(row.id);
+      return;
+    }
+    if (!stdCategory) return;
     const pseudo: ParsedTransaction = {
       txnDate: "1970-01-01",
       txnTime: null,
@@ -233,11 +268,24 @@ export async function classifyUncategorizedWithAi(
           eq(transactions.householdId, householdId),
           inArray(transactions.id, bucket.ids),
           // 그 사이 사용자가 직접 고쳤거나 규칙으로 분류된 거래는 건드리지 않는다.
-          isNull(transactions.stdCategory),
+          needsAiCondition(),
           eq(transactions.categoryLocked, false)
         )
       );
     classified += bucket.ids.length;
+  }
+  if (reviewedCatchAllIds.length > 0) {
+    await db
+      .update(transactions)
+      .set({ aiClassified: true })
+      .where(
+        and(
+          eq(transactions.householdId, householdId),
+          inArray(transactions.id, reviewedCatchAllIds),
+          eq(transactions.stdCategory, CATCH_ALL_CATEGORY),
+          eq(transactions.categoryLocked, false)
+        )
+      );
   }
   return { attempted: rows.length, classified };
 }

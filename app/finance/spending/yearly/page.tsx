@@ -20,6 +20,8 @@ import {
 } from "@/lib/spending-queries";
 import { PersonFilter } from "../person-filter";
 import { YearlyView } from "./yearly-view";
+import { AiReclassifyButton } from "./ai-reclassify-button";
+import { isAiClassifyEnabled } from "@/lib/ai-classify";
 import { DemoBanner } from "@/app/finance/_components/demo-banner";
 import { FinanceEmptyState, PeriodEmptyNote } from "@/app/finance/_components/empty-state";
 
@@ -243,7 +245,9 @@ export default async function YearlyPage({
         </div>
       )}
 
-      <YearlyView data={chartData} fixedCategories={fixedCategorySeries} variableCategories={variableCategorySeries} annualCategory={annualCategory}>
+      <YearlyView data={chartData} fixedCategories={fixedCategorySeries} variableCategories={variableCategorySeries} annualCategory={annualCategory}
+        variableChartAction={!readOnly && isAiClassifyEnabled() ? <AiReclassifyButton /> : undefined}
+      >
       <div className="seed-card relative overflow-x-auto shadow-none">
         <table className="w-full text-[14px]">
           <thead>

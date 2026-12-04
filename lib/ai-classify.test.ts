@@ -5,7 +5,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { eq, sql } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
-import { budgetCategories, categoryKeywordRules, transactions } from "@/lib/finance-db";
+import { budgetCategories, categoryKeywordRules, categoryMappings, transactions } from "@/lib/finance-db";
 import { classifyUncategorizedWithAi, type AiClassifier } from "./ai-classify";
 import { rederiveTransactions } from "./rederive-transactions";
 
@@ -37,7 +37,7 @@ async function setup() {
       std_category text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), UNIQUE (household_id, keyword)
     )`);
   await db.insert(budgetCategories).values(
-    ["관리비", "월급", "식비"].map((name) => ({ householdId: HOUSEHOLD_ID, name, kind: name === "월급" ? "고정수입" : "변동비" }))
+    ["관리비", "월급", "식비", "기타"].map((name) => ({ householdId: HOUSEHOLD_ID, name, kind: name === "월급" ? "고정수입" : "변동비" }))
   );
   return db;
 }
@@ -61,7 +61,7 @@ function txnRow(overrides: Partial<typeof transactions.$inferInsert>) {
 
 // 적요로 정답을 고르는 가짜 분류기. 보낸 거래 적요도 기록한다.
 function fakeClassifier(sent: string[]): AiClassifier {
-  const answers: Record<string, string> = { 아파트관리비: "관리비", 서울우유1: "월급", 웰컴저축은행: "자산수정", 모르는사람: "없는카테고리" };
+  const answers: Record<string, string> = { 아파트관리비: "관리비", 동네김밥: "식비", 이상한가게: "기타", 서울우유1: "월급", 웰컴저축은행: "자산수정", 모르는사람: "없는카테고리" };
   return async (candidates) => {
     sent.push(...candidates.map((c) => c.description ?? ""));
     return candidates.map((c) => answers[c.description ?? ""] ?? null);
@@ -115,5 +115,54 @@ describe("classifyUncategorizedWithAi", () => {
     await rederiveTransactions(db, HOUSEHOLD_ID);
     [row] = await db.select().from(transactions).where(eq(transactions.description, "아파트관리비"));
     expect(row).toMatchObject({ stdCategory: "식비", aiClassified: false });
+  });
+  test("매핑이 넣은 \"기타\"도 한 번 보내고, 더 나은 카테고리를 못 찾으면 기타로 둔 채 다시 보내지 않는다", async () => {
+    const db = await setup();
+    await db.insert(transactions).values([
+      txnRow({ category: "미분류", description: "동네김밥", stdCategory: "기타" }),
+      txnRow({ category: "미분류", description: "이상한가게", stdCategory: "기타" }),
+      txnRow({ category: "미분류", description: "알수없음", stdCategory: "기타" }),
+      txnRow({ description: "직접기타", stdCategory: "기타", categoryLocked: true }),
+    ]);
+    const sent: string[] = [];
+    expect(await classifyUncategorizedWithAi(db, HOUSEHOLD_ID, undefined, fakeClassifier(sent))).toEqual({ attempted: 3, classified: 1 });
+    expect(sent.sort()).toEqual(["동네김밥", "알수없음", "이상한가게"]);
+    const byDesc = Object.fromEntries((await db.select().from(transactions)).map((r) => [r.description, r]));
+    expect(byDesc["동네김밥"]).toMatchObject({ stdCategory: "식비", aiClassified: true });
+    expect(byDesc["이상한가게"]).toMatchObject({ stdCategory: "기타", aiClassified: true });
+    expect(byDesc["알수없음"]).toMatchObject({ stdCategory: "기타", aiClassified: true });
+    expect(byDesc["직접기타"]).toMatchObject({ stdCategory: "기타", aiClassified: false });
+
+    // 두 번째 실행: 이미 본 "기타"는 다시 보내지 않는다.
+    const again: string[] = [];
+    expect(await classifyUncategorizedWithAi(db, HOUSEHOLD_ID, undefined, fakeClassifier(again))).toEqual({ attempted: 0, classified: 0 });
+    expect(again).toEqual([]);
+  });
+
+  test("요청이 실패한 \"기타\"는 본 것으로 표시하지 않아 다음에 다시 보낸다", async () => {
+    const db = await setup();
+    await db.insert(transactions).values([txnRow({ description: "동네김밥", stdCategory: "기타" })]);
+    const failing: AiClassifier = async () => {
+      throw new Error("network");
+    };
+    await classifyUncategorizedWithAi(db, HOUSEHOLD_ID, undefined, failing);
+    const [row] = await db.select().from(transactions);
+    expect(row).toMatchObject({ stdCategory: "기타", aiClassified: false });
+  });
+
+  test("매핑 규칙이 \"기타\"만 내면 AI 분류가 남고, 구체적인 규칙이 생기면 규칙이 이긴다", async () => {
+    const db = await setup();
+    await db.insert(categoryMappings).values({ householdId: HOUSEHOLD_ID, txnType: "지출", rawCategory: "미분류", rawSubcategory: "미분류", stdCategory: "기타" });
+    await db.insert(transactions).values([txnRow({ category: "미분류", description: "동네김밥", stdCategory: "기타" })]);
+    await classifyUncategorizedWithAi(db, HOUSEHOLD_ID, undefined, fakeClassifier([]));
+
+    await rederiveTransactions(db, HOUSEHOLD_ID);
+    let [row] = await db.select().from(transactions);
+    expect(row).toMatchObject({ stdCategory: "식비", aiClassified: true });
+
+    await db.insert(categoryKeywordRules).values({ householdId: HOUSEHOLD_ID, txnType: "지출", keyword: "김밥", stdCategory: "관리비" });
+    await rederiveTransactions(db, HOUSEHOLD_ID);
+    [row] = await db.select().from(transactions);
+    expect(row).toMatchObject({ stdCategory: "관리비", aiClassified: false });
   });
 });

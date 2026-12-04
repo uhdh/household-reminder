@@ -13,6 +13,9 @@ import {
   type HistoryIndex,
 } from "@/lib/spending-derive";
 
+// 다른 어디에도 맞지 않을 때 쓰는 포괄 카테고리. 규칙이 이것만 내면 AI 분류가 남는다(lib/ai-classify.ts 참고).
+export const CATCH_ALL_CATEGORY = "기타";
+
 /** ILIKE 패턴에 쓸 문자열에서 %, _, \(와일드카드/이스케이프 특수문자)를 리터럴로 이스케이프한다. */
 export function escapeIlikePattern(value: string): string {
   return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
@@ -155,8 +158,10 @@ export async function rederiveTransactions(
       paymentMethod: row.paymentMethod,
     };
     const ruleCategory = mapStdCategory(pseudo, mappingIndex, ruleIndex, keywordRules, { history, historyFirst: false });
-    // 규칙으로는 여전히 미분류인 AI 분류 거래는 AI 분류를 그대로 둔다. 규칙이 생기면 규칙이 이기고 AI 표시가 풀린다.
-    const aiClassified = ruleCategory === null && row.aiClassified && row.stdCategory !== null;
+    // 규칙으로는 여전히 미분류이거나 포괄 카테고리("기타")뿐인 AI 분류 거래는 AI 분류를 그대로 둔다.
+    // 구체적인 규칙이 생기면 규칙이 이기고 AI 표시가 풀린다.
+    const ruleIsWeak = ruleCategory === null || ruleCategory === CATCH_ALL_CATEGORY;
+    const aiClassified = ruleIsWeak && row.aiClassified && row.stdCategory !== null;
     const stdCategory = aiClassified ? row.stdCategory : ruleCategory;
     const included = stdCategory !== "자산수정" && computeIncluded(pseudo, isTransferCandidate(pseudo), row.isInternalTransfer);
 

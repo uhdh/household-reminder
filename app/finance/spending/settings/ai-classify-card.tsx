@@ -13,10 +13,10 @@ export function AiClassifyCard({ enabled }: { enabled: boolean }) {
 
   return (
     <div className="seed-card p-5 shadow-none sm:p-7">
-      <h2 className="mb-1 text-[18px] font-extrabold text-ink">AI로 미분류 분류</h2>
+      <h2 className="mb-1 text-[18px] font-extrabold text-ink">AI로 미분류·기타 분류</h2>
       <p className="mb-4 text-[14px] text-ink-muted">
-        규칙으로 분류되지 않은 거래를 AI가 이 가구의 카테고리와 지금까지의 분류를 보고 채워요. 확실하지 않은 거래는 미분류로
-        남겨요. 거래 적요·금액이 Anthropic(Claude)으로 전송돼요.
+        규칙으로 분류되지 않았거나 &quot;기타&quot;로 뭉뚱그려진 거래를 AI가 이 가구의 카테고리와 지금까지의 분류를 보고 다시
+        분류해요. 확실하지 않은 거래는 그대로 남겨요. 거래 적요·금액이 Anthropic(Claude)으로 전송돼요.
       </p>
 
       {!enabled && (
@@ -28,8 +28,8 @@ export function AiClassifyCard({ enabled }: { enabled: boolean }) {
       {state.attempted !== undefined && (
         <FeedbackMessage tone="positive" className="mb-4">
           {state.attempted === 0
-            ? "분류할 미분류 거래가 없습니다."
-            : `미분류 ${state.attempted}건 중 ${state.classified}건을 AI가 분류했습니다.`}
+            ? "AI가 볼 미분류·기타 거래가 없습니다."
+            : `미분류·기타 ${state.attempted}건 중 ${state.classified}건을 AI가 분류했습니다.`}
         </FeedbackMessage>
       )}
 
