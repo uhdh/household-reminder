@@ -8,6 +8,7 @@ import { classifyInvestmentSector } from "@/lib/finance-parse/investment-sector"
 import { buildInvestmentReview, type InvestmentSnapshot } from "@/lib/investment-review";
 import { resolveFinanceViewer } from "@/lib/require-household";
 import { countsInTotals, flowLabel, getActiveTransactionsInRange, toNum } from "@/lib/spending-queries";
+import { buildSpendingInsight } from "@/lib/spending-insight";
 import { buildYearReview } from "@/lib/year-review";
 import { DemoBanner } from "../_components/demo-banner";
 import { FinanceEmptyState } from "../_components/empty-state";
@@ -52,6 +53,13 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
     fixed
   );
 
+  const insight = buildSpendingInsight(
+    transactions
+      .filter((t) => countsInTotals(t) && flowLabel(t) === "지출" && t.txnDate.startsWith(`${year}-`) && t.txnDate < monthStart && !fixed.has(t.stdCategory ?? "미분류"))
+      .map((t) => ({ date: t.txnDate, personId: t.personId, amount: Math.abs(toNum(t.amount)), category: t.stdCategory ?? "미분류", description: t.masked ? null : (t.description ?? "") })),
+    review?.actual.monthCount ?? 1
+  );
+
   const snapshots = new Map<string, InvestmentSnapshot>();
   for (const row of investmentRows) {
     const snapshot = snapshots.get(row.uploadId) ?? { personId: row.personId, date: row.uploadedAt.toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" }), items: [] };
@@ -75,7 +83,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
         </div>
       </div>
       {review ? (
-        <ReviewView key={year} review={review} investment={investment} showGoal={year >= defaultYear} names={Object.fromEntries(displayNameByPerson)} />
+        <ReviewView key={year} review={review} insight={insight} investment={investment} showGoal={year >= defaultYear} names={Object.fromEntries(displayNameByPerson)} />
       ) : (
         <FinanceEmptyState title={`${year}년 기록이 아직 없어요`} description="한 달이 끝난 뒤 파일을 올리면 그해를 정리해 드려요." />
       )}

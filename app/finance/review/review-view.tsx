@@ -4,6 +4,8 @@ import { useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { InvestmentReview } from "@/lib/investment-review";
 import { planNextYear, type YearReview } from "@/lib/year-review";
+import type { SpendingInsight } from "@/lib/spending-insight";
+import { InsightSection } from "./insight-section";
 import { InvestmentSection } from "./investment-section";
 import { man, money } from "./money";
 
@@ -13,18 +15,12 @@ const CUT = "#6aa9ff";
 const FIXED = "#8b93a1";
 const EXTRA = "#f0b429";
 const TOP_CATEGORIES = 10;
-const TOP_FLEXIBLE = 10;
-const REST = "그 밖의 항목";
 const PRESETS = [0, 10, 20, 30];
-/** 마음대로 고르기 어려운 지출은 한꺼번에 줄이기 버튼에서 뺀다(직접 조절은 가능). */
-const SKIP_PRESET = new Set(["병원", "경조사"]);
 
-export function ReviewView({ review, investment, names, showGoal }: { review: YearReview; investment: InvestmentReview | null; names: Record<string, string>; /** 이미 지난 해의 '내년 목표'는 의미가 없어 숨긴다 */ showGoal: boolean }) {
-  const flexible = review.categories.filter((c) => !c.fixed);
-  const rows = flexible.slice(0, TOP_FLEXIBLE).map((c) => ({ name: c.name, monthly: c.monthly }));
-  const restMonthly = flexible.slice(TOP_FLEXIBLE).reduce((sum, c) => sum + c.monthly, 0);
-  if (restMonthly > 0) rows.push({ name: REST, monthly: restMonthly });
-  const presetCuts = (pct: number) => Object.fromEntries(rows.map((r) => [r.name, SKIP_PRESET.has(r.name) ? 0 : pct]));
+export function ReviewView({ review, insight, investment, names, showGoal }: { review: YearReview; insight: SpendingInsight; investment: InvestmentReview | null; names: Record<string, string>; /** 이미 지난 해의 '내년 목표'는 의미가 없어 숨긴다 */ showGoal: boolean }) {
+  const rows = insight.groups;
+  // 건강·경조사는 마음대로 고르기 어려워 한꺼번에 줄이기 버튼에서 뺀다(직접 조절은 가능).
+  const presetCuts = (pct: number) => Object.fromEntries(rows.map((r) => [r.name, r.easyToCut ? pct : 0]));
 
   const [goalMan, setGoalMan] = useState(10_000);
   // 항목별로 올해 월평균에서 몇 %를 줄일지
@@ -35,7 +31,8 @@ export function ReviewView({ review, investment, names, showGoal }: { review: Ye
   const forecastMonths = review.months.filter((m) => m.forecast);
   const forecastLabel = forecastMonths.length === 0 ? null : forecastMonths.length === 1 ? `${forecastMonths[0].month}월` : `${forecastMonths[0].month}~${forecastMonths[forecastMonths.length - 1].month}월`;
   const chart = review.months.map((m) => ({ label: `${m.month}월`, 수입: man(m.income), 지출: man(m.expense), forecast: m.forecast }));
-  const top = review.categories.slice(0, TOP_CATEGORIES);
+  // 못 줄이는 돈은 분류 그대로, 줄일 수 있는 돈은 위와 같은 묶음으로 보여준다.
+  const top = [...review.categories.filter((c) => c.fixed), ...rows.map((g) => ({ ...g, fixed: false }))].sort((a, b) => b.amount - a.amount).slice(0, TOP_CATEGORIES);
 
   const nextYear = review.year + 1;
   const goal = goalMan * 10_000;
@@ -113,7 +110,7 @@ export function ReviewView({ review, investment, names, showGoal }: { review: Ye
               <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="text-[16px] font-extrabold text-ink">줄일 수 있는 돈만 조절해 보세요</h3>
-                  <p className="mt-0.5 text-[13px] text-ink-muted">대출·관리비·보험 같은 월 {money(fixedMonthly)}은 그대로 뒀어요.</p>
+                  <p className="mt-0.5 text-[13px] text-ink-muted">대출·관리비·보험 같은 월 {money(fixedMonthly)}은 그대로 뒀어요. 가게 이름을 누르면 어디에 썼는지 보여요.</p>
                 </div>
                 <div className="inline-flex rounded-r2 bg-bg-neutral-weak p-0.5 text-[13px] font-semibold" role="group" aria-label="한꺼번에 줄이기">
                   {PRESETS.map((pct) => (
@@ -149,6 +146,23 @@ export function ReviewView({ review, investment, names, showGoal }: { review: Ye
                           style={{ accentColor: EXPENSE }}
                         />
                       </label>
+                      {r.places.length > 0 && (
+                        <details className="group/places">
+                          <summary className="flex min-h-8 cursor-pointer list-none items-center gap-1 text-[12px] font-semibold text-ink-muted hover:text-ink [&::-webkit-details-marker]:hidden">
+                            <span className="min-w-0 truncate">{r.places.filter((x) => !x.name.startsWith("상호가")).slice(0, 2).map((x) => x.name).join(", ") || "자세히"}</span>
+                            <span aria-hidden className="shrink-0 transition-transform group-open/places:rotate-180">▾</span>
+                          </summary>
+                          <ul className="mb-1 flex flex-col gap-1 rounded-r2 bg-bg-neutral-weak px-3 py-2 text-[12px]">
+                            {r.places.map((x) => (
+                              <li key={x.name} className="flex justify-between gap-3">
+                                <span className="min-w-0 truncate text-ink">{x.name} <span className="text-ink-muted">{x.count}번</span></span>
+                                <span className="shrink-0 tabular-nums text-ink">{money(x.amount)}</span>
+                              </li>
+                            ))}
+                            <li className="flex justify-between gap-3 border-t-[0.8px] border-hairline pt-1 text-ink-muted"><span>올해 전체 {r.count}번</span><span className="tabular-nums">{money(r.amount)}</span></li>
+                          </ul>
+                        </details>
+                      )}
                     </li>
                   );
                 })}
@@ -180,6 +194,8 @@ export function ReviewView({ review, investment, names, showGoal }: { review: Ye
           </p>
         </section>
       )}
+
+      <InsightSection insight={insight} names={names} />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <section className="seed-card min-w-0 p-5 shadow-none sm:p-6" aria-labelledby="review-months">
