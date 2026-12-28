@@ -110,7 +110,7 @@ export function ReviewView({ review, insight, investment, names, showGoal }: { r
               <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="text-[16px] font-extrabold text-ink">줄일 수 있는 돈만 조절해 보세요</h3>
-                  <p className="mt-0.5 text-[13px] text-ink-muted">대출·관리비·보험 같은 월 {money(fixedMonthly)}은 그대로 뒀어요. 가게 이름을 누르면 어디에 썼는지 보여요.</p>
+                  <p className="mt-0.5 text-[13px] text-ink-muted">대출·관리비·보험 같은 월 {money(fixedMonthly)}은 그대로 뒀어요. 아래 글씨를 누르면 어디에 썼는지 보여요.</p>
                 </div>
                 <div className="inline-flex rounded-r2 bg-bg-neutral-weak p-0.5 text-[13px] font-semibold" role="group" aria-label="한꺼번에 줄이기">
                   {PRESETS.map((pct) => (
@@ -149,7 +149,7 @@ export function ReviewView({ review, insight, investment, names, showGoal }: { r
                       {r.places.length > 0 && (
                         <details className="group/places">
                           <summary className="flex min-h-8 cursor-pointer list-none items-center gap-1 text-[12px] font-semibold text-ink-muted hover:text-ink [&::-webkit-details-marker]:hidden">
-                            <span className="min-w-0 truncate">{r.places.filter((x) => !x.name.startsWith("상호가")).slice(0, 2).map((x) => x.name).join(", ") || "자세히"}</span>
+                            <span className="min-w-0 truncate">{r.note ?? r.places.filter((x) => !x.name.startsWith("상호가")).slice(0, 2).map((x) => x.name).join(", ")}</span>
                             <span aria-hidden className="shrink-0 transition-transform group-open/places:rotate-180">▾</span>
                           </summary>
                           <ul className="mb-1 flex flex-col gap-1 rounded-r2 bg-bg-neutral-weak px-3 py-2 text-[12px]">

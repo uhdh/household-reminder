@@ -9,6 +9,7 @@ import { buildInvestmentReview, type InvestmentSnapshot } from "@/lib/investment
 import { resolveFinanceViewer } from "@/lib/require-household";
 import { countsInTotals, flowLabel, getActiveTransactionsInRange, toNum } from "@/lib/spending-queries";
 import { buildSpendingInsight } from "@/lib/spending-insight";
+import { findTrips } from "@/lib/trips";
 import { buildYearReview } from "@/lib/year-review";
 import { DemoBanner } from "../_components/demo-banner";
 import { FinanceEmptyState } from "../_components/empty-state";
@@ -53,11 +54,14 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
     fixed
   );
 
+  // 여행은 전년도에 미리 결제한 예약까지 봐야 하므로 전체 지출에서 찾고, 그해에 다녀온 것만 쓴다.
+  const expenses = transactions
+    .filter((t) => countsInTotals(t) && flowLabel(t) === "지출" && t.txnDate < monthStart)
+    .map((t) => ({ date: t.txnDate, personId: t.personId, amount: Math.abs(toNum(t.amount)), category: t.stdCategory ?? "미분류", description: t.masked ? null : (t.description ?? "") }));
   const insight = buildSpendingInsight(
-    transactions
-      .filter((t) => countsInTotals(t) && flowLabel(t) === "지출" && t.txnDate.startsWith(`${year}-`) && t.txnDate < monthStart && !fixed.has(t.stdCategory ?? "미분류"))
-      .map((t) => ({ date: t.txnDate, personId: t.personId, amount: Math.abs(toNum(t.amount)), category: t.stdCategory ?? "미분류", description: t.masked ? null : (t.description ?? "") })),
-    review?.actual.monthCount ?? 1
+    expenses.filter((t) => t.date.startsWith(`${year}-`) && !fixed.has(t.category)),
+    review?.actual.monthCount ?? 1,
+    findTrips(expenses).filter((trip) => trip.end.startsWith(`${year}-`))
   );
 
   const snapshots = new Map<string, InvestmentSnapshot>();

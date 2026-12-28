@@ -1,3 +1,5 @@
+import { tripPeriod, type Trip } from "@/lib/trips";
+
 /** 줄일 수 있는 지출 한 건(고정비는 빼고 넘긴다). description은 비공개 거래면 null. */
 export type InsightTxn = { date: string; personId: string; amount: number; category: string; description: string | null };
 
@@ -8,15 +10,19 @@ export type SpendingGroup = {
   count: number;
   /** 건강·경조사처럼 마음대로 줄이기 어려운 묶음은 false */
   easyToCut: boolean;
+  /** 가게 이름 대신 보여줄 한 줄(예: 여행 3번) */
+  note?: string;
   places: { name: string; count: number; amount: number }[];
 };
-/** 한 가게에 쓴 돈의 합. date는 마지막으로 쓴 날 */
-export type Splurge = { group: string; place: string; amount: number; count: number; date: string; personIds: string[] };
+/** 한 가게나 한 여행에 쓴 돈의 합과 그 내역. when은 "18번", "6월 10일~14일 · 4박 5일" */
+export type Splurge = { group: string; place: string; when: string; amount: number; personIds: string[]; items: { date: string; note: string; amount: number }[] };
 export type FoodTip = { title: string; now: string; action: string; yearlySaving: number };
 export type SpendingInsight = { groups: SpendingGroup[]; splurges: Splurge[]; foodTips: FoodTip[] };
 
 const UNKNOWN_PLACE = "상호가 안 나온 결제";
 const PRIVATE_PLACE = "비공개";
+const TRAVEL_GROUP = "여행·나들이";
+const WORK_LUNCH_GROUP = "회사 점심";
 const PLACES_PER_GROUP = 6;
 const MAX_SPLURGES = 12;
 const SPLURGE_MIN = 100_000;
@@ -27,21 +33,23 @@ const GROUP_BY_CATEGORY: Record<string, string> = {
   식비: "외식", "술/유흥": "외식",
   카페: "카페·간식",
   식재료: "장보기",
-  여행: "여행·나들이", 데이트: "여행·나들이", 렌트카: "여행·나들이",
+  여행: TRAVEL_GROUP, 데이트: TRAVEL_GROUP,
   운동: "취미·운동", 취미: "취미·운동", 교육: "취미·운동",
   문화: "공연·문화",
   패션: "옷·미용", "패션/미용": "옷·미용", 미용: "옷·미용", 마사지: "옷·미용",
   온라인쇼핑: "쇼핑·생필품", 생필품: "쇼핑·생필품", 생활서비스: "쇼핑·생필품", 반려동물: "쇼핑·생필품", 육아: "쇼핑·생필품",
   병원: "건강", 영양제: "건강", 건강식품: "건강",
   선물: "선물·경조사", 경조사: "선물·경조사", 기부: "선물·경조사",
-  자동차: "자동차·택시", 차량: "자동차·택시", 택시: "자동차·택시",
+  자동차: "자동차·택시", 차량: "자동차·택시", 택시: "자동차·택시", 렌트카: "자동차·택시",
   구독: "구독",
 };
-const HARD_TO_CUT = new Set(["건강", "선물·경조사"]);
+const HARD_TO_CUT = new Set(["건강", "선물·경조사", WORK_LUNCH_GROUP]);
 /** 병원 이름은 줄일 곳을 찾는 데 필요 없는 민감한 정보라 펼쳐 보여주지 않는다 */
 const HIDE_PLACES = new Set(["건강"]);
 /** 꼭 필요하지 않은데 크게 쓰기 쉬운 묶음 */
-const SPLURGE_GROUPS = new Set(["외식", "여행·나들이", "취미·운동", "공연·문화", "옷·미용"]);
+const SPLURGE_GROUPS = new Set(["외식", TRAVEL_GROUP, "취미·운동", "공연·문화", "옷·미용"]);
+/** 회사 구내식당·식권. 이미 싼 점심이라 외식으로 보고 줄이라고 하면 안 된다 */
+const WORK_LUNCH_RE = /본우리집밥|구내식당|식권|아워홈|웰스토리|프레시웨이|그린푸드|푸디스트/;
 const DELIVERY_RE = /배달|배민|우아한형제들|쿠팡이츠|요기요|땡겨요/;
 
 /** 결제대행사마다 다르게 찍히는 같은 가게를 하나로 모은다. */
@@ -70,6 +78,9 @@ const ALIASES: [RegExp, string][] = [
 ];
 const PAYMENT_ONLY_RE = /^(대표|간편결제|NHN\s?KCP|KCP|엔에이치엔케이씨피|이니시스|토스페이|네이버페이|카카오페이|삼성월렛|문화비|나이스|스마일페이|인터넷상거래|키오스크|출금 내역|송금 내역|입금 내역|ATM)/i;
 
+const CORP_RE = /\(주\)|㈜|\(유\)|주식회사|유한회사/g;
+const PROVIDER_SUFFIX_RE = /_(이니시스|나이스|KCP|KICC|다날|스마트로|케이에스넷|TOSS).*$/i;
+
 /** 카드 명세의 상호를 읽을 수 있게 다듬는다. 결제대행사 이름만 있으면 가게를 알 수 없다고 표시한다. */
 export function cleanPlace(description: string | null): string {
   if (description === null) return PRIVATE_PLACE;
@@ -77,52 +88,68 @@ export function cleanPlace(description: string | null): string {
   if (alias) return alias[1];
   const text = description
     .replace(/\s{2,}.*$/, "") // 해외 결제는 상호 뒤에 빈칸을 두고 도시·국가가 붙는다
-    .replace(/\(주\)|㈜|\(유\)|주식회사|유한회사/g, "")
-    .replace(/_(이니시스|나이스|KCP|KICC|다날|스마트로|케이에스넷|TOSS).*$/i, "")
+    .replace(CORP_RE, "")
+    .replace(PROVIDER_SUFFIX_RE, "")
     .trim();
   return text === "" || PAYMENT_ONLY_RE.test(text) ? UNKNOWN_PLACE : text;
 }
 
-export function spendingGroup(t: Pick<InsightTxn, "category" | "description">): string {
-  const group = GROUP_BY_CATEGORY[t.category] ?? "분류가 필요한 돈";
-  return group === "외식" && DELIVERY_RE.test(t.description ?? "") ? "배달" : group;
+/** 세부 내역 한 줄에 보여줄 말. 공연 이름처럼 직접 적은 메모를 살리려고 가게를 합치지 않는다. */
+function rawNote(description: string | null): string {
+  if (description === null) return PRIVATE_PLACE;
+  return description.replace(/\s{2,}.*$/, "").replace(PROVIDER_SUFFIX_RE, "").replace(CORP_RE, "").trim() || UNKNOWN_PLACE;
 }
 
+export function spendingGroup(t: Pick<InsightTxn, "category" | "description">): string {
+  const group = GROUP_BY_CATEGORY[t.category] ?? "분류가 필요한 돈";
+  if (group !== "외식") return group;
+  if (WORK_LUNCH_RE.test(t.description ?? "")) return WORK_LUNCH_GROUP;
+  return DELIVERY_RE.test(t.description ?? "") ? "배달" : group;
+}
+
+const dayLabel = (date: string) => `${Number(date.slice(5, 7))}월 ${Number(date.slice(8, 10))}일`;
 const total = (list: { amount: number }[]) => list.reduce((s, t) => s + t.amount, 0);
 const man = (won: number) => `${Math.round(won / 10_000).toLocaleString("ko-KR")}만원`;
 /** 한 번에 쓴 돈처럼 작은 금액: 2.5만원 / 5,000원 */
 const small = (won: number) => (won >= 10_000 ? `${Math.round(won / 1000) / 10}만원` : `${(Math.round(won / 100) * 100).toLocaleString("ko-KR")}원`);
 
-function byPlace(list: InsightTxn[]) {
+function byPlace(list: InsightTxn[], placeOf: (t: InsightTxn) => string = (t) => cleanPlace(t.description)) {
   const places = new Map<string, { count: number; amount: number }>();
   for (const t of list) {
-    const p = places.get(cleanPlace(t.description)) ?? { count: 0, amount: 0 };
-    places.set(cleanPlace(t.description), { count: p.count + 1, amount: p.amount + t.amount });
+    const p = places.get(placeOf(t)) ?? { count: 0, amount: 0 };
+    places.set(placeOf(t), { count: p.count + 1, amount: p.amount + t.amount });
   }
   return [...places].map(([name, p]) => ({ name, ...p })).sort((a, b) => b.amount - a.amount);
 }
 
 /**
- * 꼭 필요하지 않은 묶음에서 돈이 많이 들어간 곳. 티켓·볼링처럼 여러 번 나눠 쓴 곳도 잡히게 가게별로 더한다.
- * 외식은 자주 가는 밥집이 아니라 한 번에 크게 쓴 것만 본다.
+ * 꼭 필요하지 않은 묶음에서 돈이 많이 들어간 곳. 티켓·볼링처럼 여러 번 나눠 쓴 곳도 잡히게 가게별로 더하고,
+ * 여행은 예약부터 현지 지출까지 한 건으로 본다. 외식은 자주 가는 밥집이 아니라 한 번에 크게 쓴 것만 넣는다.
  */
-function findSplurges(txns: InsightTxn[]): Splurge[] {
-  const found = new Map<string, Splurge>();
+function findSplurges(txns: InsightTxn[], trips: Trip<InsightTxn>[]): Splurge[] {
+  const inTrip = new Set(trips.flatMap((x) => x.txns));
+  const found = new Map<string, InsightTxn[]>();
   for (const t of txns) {
     const group = spendingGroup(t);
     const place = cleanPlace(t.description);
-    if (!SPLURGE_GROUPS.has(group) || place === UNKNOWN_PLACE || place === PRIVATE_PLACE || (group === "외식" && t.amount < SPLURGE_MIN)) continue;
-    const s = found.get(`${group}|${place}`);
-    found.set(`${group}|${place}`, {
-      group,
-      place,
-      amount: (s?.amount ?? 0) + t.amount,
-      count: (s?.count ?? 0) + 1,
-      date: s && s.date > t.date ? s.date : t.date,
-      personIds: [...new Set([...(s?.personIds ?? []), t.personId])],
-    });
+    if (inTrip.has(t) || !SPLURGE_GROUPS.has(group) || place === UNKNOWN_PLACE || place === PRIVATE_PLACE || (group === "외식" && t.amount < SPLURGE_MIN)) continue;
+    found.set(`${group}|${place}`, [...(found.get(`${group}|${place}`) ?? []), t]);
   }
-  return [...found.values()].filter((s) => s.amount >= SPLURGE_MIN).sort((a, b) => b.amount - a.amount).slice(0, MAX_SPLURGES);
+  const toSplurge = (group: string, place: string, when: string, list: InsightTxn[]): Splurge => ({
+    group,
+    place,
+    when,
+    amount: total(list),
+    personIds: [...new Set(list.map((t) => t.personId))],
+    items: [...list].sort((x, y) => x.date.localeCompare(y.date)).map((t) => ({ date: t.date, note: rawNote(t.description), amount: t.amount })),
+  });
+  return [
+    ...[...found].map(([key, list]) => toSplurge(...(key.split("|") as [string, string]), list.length > 1 ? `${list.length}번` : dayLabel(list[0].date), list)),
+    ...trips.map((x) => toSplurge(TRAVEL_GROUP, x.upcoming ? `다음 여행 예약 (${x.place})` : `${x.place} 여행`, x.upcoming ? dayLabel(x.start) : tripPeriod(x), x.txns)),
+  ]
+    .filter((x) => x.amount >= SPLURGE_MIN)
+    .sort((x, y) => y.amount - x.amount)
+    .slice(0, MAX_SPLURGES);
 }
 
 /** 식비를 줄이는 방법을 실제 기록에서 뽑고, 1년에 얼마를 아끼는지로 줄 세운다. */
@@ -139,7 +166,7 @@ function foodTips(groups: Map<string, InsightTxn[]>, monthCount: number): FoodTi
   }
   const regular = byPlace(out.filter((t) => t.amount < BIG_MEAL_MIN)).find((p) => p.count >= monthCount && p.name !== UNKNOWN_PLACE && p.name !== PRIVATE_PLACE);
   if (regular) {
-    add({ title: `${regular.name} 덜 가기`, now: `5만원 넘는 식사를 빼고 ${regular.count}번, 모두 ${man(regular.amount)} (한 번에 ${small(regular.amount / regular.count)})`, action: "가장 자주 가는 곳이에요. 절반만 도시락이나 집밥으로 바꿔요.", yearlySaving: yearly(regular.amount) / 2 });
+    add({ title: `${regular.name} 덜 가기`, now: `5만원 넘는 식사를 빼고 ${regular.count}번, 모두 ${man(regular.amount)} (한 번에 ${small(regular.amount / regular.count)})`, action: "가장 자주 가는 곳이에요. 절반만 집밥으로 바꿔요.", yearlySaving: yearly(regular.amount) / 2 });
   }
   const delivery = groups.get("배달") ?? [];
   if (delivery.length > 0) {
@@ -156,14 +183,29 @@ function foodTips(groups: Map<string, InsightTxn[]>, monthCount: number): FoodTi
   return tips.sort((a, b) => b.yearlySaving - a.yearlySaving);
 }
 
-export function buildSpendingInsight(txns: InsightTxn[], monthCount: number): SpendingInsight {
+/** "여행 3번 · 당일 나들이 1번" */
+function tripNote(trips: Trip[]): string | undefined {
+  const done = trips.filter((x) => !x.upcoming);
+  const overnight = done.filter((x) => x.start !== x.end).length;
+  const parts = [overnight > 0 && `여행 ${overnight}번`, done.length > overnight && `당일 나들이 ${done.length - overnight}번`].filter(Boolean);
+  return parts.length > 0 ? parts.join(" · ") : undefined;
+}
+
+/** trips의 거래에는 고정비(현지 교통비 등)가 섞여 있을 수 있다. txns와 같은 객체를 넘겨야 겹치지 않게 센다. */
+export function buildSpendingInsight(txns: InsightTxn[], monthCount: number, trips: Trip<InsightTxn>[] = []): SpendingInsight {
+  const tripOf = new Map(trips.flatMap((x) => x.txns.map((t) => [t, x] as const)));
+  const travelPlace = (t: InsightTxn) => {
+    const trip = tripOf.get(t);
+    if (!trip) return cleanPlace(t.description);
+    return trip.upcoming ? `다음 여행 예약 (${trip.place})` : `${trip.place} (${tripPeriod(trip)})`;
+  };
   const byGroup = new Map<string, InsightTxn[]>();
   for (const t of txns) byGroup.set(spendingGroup(t), [...(byGroup.get(spendingGroup(t)) ?? []), t]);
   return {
     groups: [...byGroup]
-      .map(([name, list]) => ({ name, amount: total(list), monthly: total(list) / monthCount, count: list.length, easyToCut: !HARD_TO_CUT.has(name), places: HIDE_PLACES.has(name) ? [] : byPlace(list).slice(0, PLACES_PER_GROUP) }))
+      .map(([name, list]) => ({ name, amount: total(list), monthly: total(list) / monthCount, count: list.length, easyToCut: !HARD_TO_CUT.has(name), note: name === TRAVEL_GROUP ? tripNote(trips) : undefined, places: HIDE_PLACES.has(name) ? [] : byPlace(list, name === TRAVEL_GROUP ? travelPlace : undefined).slice(0, PLACES_PER_GROUP) }))
       .sort((a, b) => b.amount - a.amount),
-    splurges: findSplurges(txns),
+    splurges: findSplurges(txns, trips),
     foodTips: foodTips(byGroup, monthCount),
   };
 }

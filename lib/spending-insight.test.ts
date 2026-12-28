@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { buildSpendingInsight, cleanPlace, spendingGroup, type InsightTxn } from "./spending-insight";
+import { findTrips } from "./trips";
 
 const t = (category: string, description: string | null, amount: number, date = "2026-03-01"): InsightTxn => ({ date, personId: "h", amount, category, description });
 
@@ -39,8 +40,24 @@ describe("buildSpendingInsight", () => {
   });
 
   test("크게 쓴 것에는 병원비처럼 꼭 필요한 지출을 넣지 않는다", () => {
-    expect(r.splurges.map((s) => [s.group, s.amount, s.count])).toEqual([["공연·문화", 350_000, 2], ["외식", 200_000, 1]]);
+    expect(r.splurges.map((s) => [s.group, s.amount, s.when])).toEqual([["공연·문화", 350_000, "2번"], ["외식", 200_000, "3월 1일"]]);
+    expect(r.splurges[0].items.map((i) => i.note)).toEqual(["놀유니버스티켓-문화비", "놀유니버스"]);
     expect(r.groups.find((g) => g.name === "건강")?.places).toEqual([]);
+  });
+
+  test("회사 점심은 외식에서 빼고 줄이라고 하지 않는다", () => {
+    const lunch = Array.from({ length: 5 }, () => t("식비", "본우리집밥 한국공항점", 127_000));
+    const x = buildSpendingInsight(lunch, 1);
+    expect(x.groups.map((g) => [g.name, g.easyToCut])).toEqual([["회사 점심", false]]);
+    expect(x.splurges).toEqual([]);
+    expect(x.foodTips).toEqual([]);
+  });
+
+  test("여행은 현지 식비까지 한 건으로 묶고 다른 묶음에서 다시 세지 않는다", () => {
+    const trip = [t("여행", "HOTEL   FUKUOKA   JP", 200_000, "2026-06-10"), t("문화", "BIC CAMERA   FUKUOKA   JP", 270_000, "2026-06-12")];
+    const x = buildSpendingInsight(trip, 1, findTrips(trip));
+    expect(x.splurges.map((s) => [s.place, s.when, s.amount])).toEqual([["일본 후쿠오카 여행", "6월 10일~12일 · 2박 3일", 470_000]]);
+    expect(x.groups.find((g) => g.name === "여행·나들이")).toMatchObject({ note: "여행 1번", amount: 200_000, places: [{ name: "일본 후쿠오카 (6월 10일~12일 · 2박 3일)" }] });
   });
 
   test("식비 방법은 1년에 아끼는 돈이 큰 순서다", () => {

@@ -13,17 +13,30 @@ export function InsightSection({ insight, names }: { insight: SpendingInsight; n
       {insight.splurges.length > 0 && (
         <section className="seed-card p-5 shadow-none sm:p-6" aria-labelledby="review-splurge">
           <h2 id="review-splurge" className="text-[18px] font-extrabold text-ink">안 써도 됐을 수 있는 돈</h2>
-          <p className="mt-1 text-[13px] text-ink-muted">외식·여행·취미·공연·옷에서 10만원 넘게 쓴 곳이에요. 모두 <b className="text-ink">{money(splurgeTotal)}</b></p>
+          <p className="mt-1 text-[13px] text-ink-muted">외식·여행·취미·공연·옷에서 10만원 넘게 쓴 곳이에요. 누르면 내역이 보여요. 모두 <b className="text-ink">{money(splurgeTotal)}</b></p>
           <ol className="mt-3 divide-y divide-hairline2">
             {insight.splurges.map((s) => (
-              <li key={`${s.group}-${s.place}`} className="flex items-baseline justify-between gap-3 py-2.5">
-                <span className="min-w-0">
-                  <span className="block truncate text-[14px] font-semibold text-ink">{s.place}</span>
-                  <span className="text-[12px] text-ink-muted">
-                    {s.group} · {s.count > 1 ? `${s.count}번` : dayLabel(s.date)} · {s.personIds.map((id) => names[id] ?? id).join(", ")}
-                  </span>
-                </span>
-                <span className="shrink-0 text-[15px] font-extrabold tabular-nums text-ink">{money(s.amount)}</span>
+              <li key={`${s.group}-${s.place}`}>
+                <details className="group">
+                  <summary className="flex cursor-pointer list-none items-baseline justify-between gap-3 py-2.5 [&::-webkit-details-marker]:hidden">
+                    <span className="min-w-0">
+                      <span className="block truncate text-[14px] font-semibold text-ink">{s.place}</span>
+                      <span className="text-[12px] text-ink-muted">
+                        {s.group} · {s.when} · {s.personIds.map((id) => names[id] ?? id).join(", ")} <span aria-hidden className="inline-block transition-transform group-open:rotate-180">▾</span>
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-[15px] font-extrabold tabular-nums text-ink">{money(s.amount)}</span>
+                  </summary>
+                  <ul className="mb-2.5 flex max-h-72 flex-col gap-1 overflow-y-auto rounded-r2 bg-bg-neutral-weak px-3 py-2 text-[12px]">
+                    {s.items.map((i, index) => (
+                      <li key={index} className="flex gap-3">
+                        <span className="w-16 shrink-0 tabular-nums text-ink-muted">{dayLabel(i.date)}</span>
+                        <span className="min-w-0 flex-1 truncate text-ink">{i.note}</span>
+                        <span className="shrink-0 tabular-nums text-ink">{Math.round(i.amount).toLocaleString("ko-KR")}원</span>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
               </li>
             ))}
           </ol>
