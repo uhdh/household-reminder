@@ -77,61 +77,6 @@ export function ReviewView({ review, investment, names, showGoal }: { review: Ye
         )}
       </section>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <section className="seed-card min-w-0 p-5 shadow-none sm:p-6" aria-labelledby="review-months">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h2 id="review-months" className="text-[16px] font-extrabold text-ink">달마다 번 돈과 쓴 돈</h2>
-            <p className="flex items-center gap-3 text-[12px] text-ink-muted">
-              <span className="flex items-center gap-1"><span aria-hidden className="size-2.5 rounded-full" style={{ backgroundColor: INCOME }} />번 돈</span>
-              <span className="flex items-center gap-1"><span aria-hidden className="size-2.5 rounded-full" style={{ backgroundColor: EXPENSE }} />쓴 돈</span>
-              {forecastLabel && <span>흐린 막대는 예상</span>}
-            </p>
-          </div>
-          <ResponsiveContainer width="100%" height={260}>
-            <BarChart data={chart} margin={{ top: 8, right: 4, bottom: 0, left: 0 }}>
-              <CartesianGrid vertical={false} stroke="var(--finance-hairline2)" />
-              <XAxis dataKey="label" axisLine={false} tickLine={false} interval="preserveStartEnd" tick={{ fontSize: 11, fill: "var(--finance-ink-muted)" }} />
-              <YAxis axisLine={false} tickLine={false} width={44} tickFormatter={(v) => Number(v).toLocaleString("ko-KR")} tick={{ fontSize: 11, fill: "var(--finance-ink-muted)" }} />
-              <Tooltip
-                cursor={{ fill: "var(--finance-hairline2)", opacity: 0.4 }}
-                contentStyle={{ backgroundColor: "var(--seed-color-bg-layer-floating)", border: "1px solid var(--seed-color-stroke-neutral-muted)", borderRadius: 10, fontSize: 12, color: "var(--seed-color-fg-neutral)" }}
-                formatter={(value, name) => [`${Number(value).toLocaleString("ko-KR")}만원`, name === "수입" ? "번 돈" : "쓴 돈"]}
-              />
-              {([["수입", INCOME], ["지출", EXPENSE]] as const).map(([key, color]) => (
-                <Bar key={key} dataKey={key} fill={color} radius={[4, 4, 0, 0]} maxBarSize={16} isAnimationActive={false}>
-                  {chart.map((m) => <Cell key={m.label} fillOpacity={m.forecast ? 0.4 : 1} />)}
-                </Bar>
-              ))}
-            </BarChart>
-          </ResponsiveContainer>
-        </section>
-
-        <section className="seed-card p-5 shadow-none sm:p-6" aria-labelledby="review-categories">
-          <h2 id="review-categories" className="text-[16px] font-extrabold text-ink">어디에 많이 썼나</h2>
-          <p className="mb-3 mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ink-muted">
-            <span className="flex items-center gap-1"><span aria-hidden className="size-2.5 rounded-full" style={{ backgroundColor: FIXED }} />못 줄이는 돈 월 {money(fixedMonthly)}</span>
-            <span className="flex items-center gap-1"><span aria-hidden className="size-2.5 rounded-full" style={{ backgroundColor: EXPENSE }} />줄일 수 있는 돈 월 {money(flexibleMonthly)}</span>
-          </p>
-          <ul className="flex flex-col gap-2.5">
-            {top.map((c) => (
-              <li key={c.name}>
-                <div className="flex justify-between gap-3 text-[13px]">
-                  <span className="min-w-0 truncate font-semibold text-ink">{c.name}</span>
-                  <span className="shrink-0 tabular-nums text-ink">
-                    {money(c.amount)} <span className="text-ink-muted">월 {man(c.monthly).toLocaleString("ko-KR")}만</span>
-                  </span>
-                </div>
-                <div className="mt-1 h-2 overflow-hidden rounded-full bg-bg-neutral-weak" aria-hidden>
-                  <div className="h-full rounded-full" style={{ width: `${(c.amount / top[0].amount) * 100}%`, backgroundColor: c.fixed ? FIXED : EXPENSE }} />
-                </div>
-              </li>
-            ))}
-          </ul>
-        </section>
-      </div>
-
-      {investment && <InvestmentSection review={investment} />}
-
       {showGoal && (
         <section className="seed-card p-5 shadow-none sm:p-7" aria-labelledby="review-goal">
           <h2 id="review-goal" className="text-[20px] font-extrabold text-ink">{nextYear}년에 {money(goal)} 모으기</h2>
@@ -235,6 +180,61 @@ export function ReviewView({ review, investment, names, showGoal }: { review: Ye
           </p>
         </section>
       )}
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <section className="seed-card min-w-0 p-5 shadow-none sm:p-6" aria-labelledby="review-months">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 id="review-months" className="text-[16px] font-extrabold text-ink">달마다 번 돈과 쓴 돈</h2>
+            <p className="flex items-center gap-3 text-[12px] text-ink-muted">
+              <span className="flex items-center gap-1"><span aria-hidden className="size-2.5 rounded-full" style={{ backgroundColor: INCOME }} />번 돈</span>
+              <span className="flex items-center gap-1"><span aria-hidden className="size-2.5 rounded-full" style={{ backgroundColor: EXPENSE }} />쓴 돈</span>
+              {forecastLabel && <span>흐린 막대는 예상</span>}
+            </p>
+          </div>
+          <ResponsiveContainer width="100%" height={260}>
+            <BarChart data={chart} margin={{ top: 8, right: 4, bottom: 0, left: 0 }}>
+              <CartesianGrid vertical={false} stroke="var(--finance-hairline2)" />
+              <XAxis dataKey="label" axisLine={false} tickLine={false} interval="preserveStartEnd" tick={{ fontSize: 11, fill: "var(--finance-ink-muted)" }} />
+              <YAxis axisLine={false} tickLine={false} width={44} tickFormatter={(v) => Number(v).toLocaleString("ko-KR")} tick={{ fontSize: 11, fill: "var(--finance-ink-muted)" }} />
+              <Tooltip
+                cursor={{ fill: "var(--finance-hairline2)", opacity: 0.4 }}
+                contentStyle={{ backgroundColor: "var(--seed-color-bg-layer-floating)", border: "1px solid var(--seed-color-stroke-neutral-muted)", borderRadius: 10, fontSize: 12, color: "var(--seed-color-fg-neutral)" }}
+                formatter={(value, name) => [`${Number(value).toLocaleString("ko-KR")}만원`, name === "수입" ? "번 돈" : "쓴 돈"]}
+              />
+              {([["수입", INCOME], ["지출", EXPENSE]] as const).map(([key, color]) => (
+                <Bar key={key} dataKey={key} fill={color} radius={[4, 4, 0, 0]} maxBarSize={16} isAnimationActive={false}>
+                  {chart.map((m) => <Cell key={m.label} fillOpacity={m.forecast ? 0.4 : 1} />)}
+                </Bar>
+              ))}
+            </BarChart>
+          </ResponsiveContainer>
+        </section>
+
+        <section className="seed-card p-5 shadow-none sm:p-6" aria-labelledby="review-categories">
+          <h2 id="review-categories" className="text-[16px] font-extrabold text-ink">어디에 많이 썼나</h2>
+          <p className="mb-3 mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ink-muted">
+            <span className="flex items-center gap-1"><span aria-hidden className="size-2.5 rounded-full" style={{ backgroundColor: FIXED }} />못 줄이는 돈 월 {money(fixedMonthly)}</span>
+            <span className="flex items-center gap-1"><span aria-hidden className="size-2.5 rounded-full" style={{ backgroundColor: EXPENSE }} />줄일 수 있는 돈 월 {money(flexibleMonthly)}</span>
+          </p>
+          <ul className="flex flex-col gap-2.5">
+            {top.map((c) => (
+              <li key={c.name}>
+                <div className="flex justify-between gap-3 text-[13px]">
+                  <span className="min-w-0 truncate font-semibold text-ink">{c.name}</span>
+                  <span className="shrink-0 tabular-nums text-ink">
+                    {money(c.amount)} <span className="text-ink-muted">월 {man(c.monthly).toLocaleString("ko-KR")}만</span>
+                  </span>
+                </div>
+                <div className="mt-1 h-2 overflow-hidden rounded-full bg-bg-neutral-weak" aria-hidden>
+                  <div className="h-full rounded-full" style={{ width: `${(c.amount / top[0].amount) * 100}%`, backgroundColor: c.fixed ? FIXED : EXPENSE }} />
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </div>
+
+      {investment && <InvestmentSection review={investment} />}
     </div>
   );
 }
