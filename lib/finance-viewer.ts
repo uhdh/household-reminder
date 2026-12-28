@@ -4,6 +4,7 @@ const PUBLIC_FINANCE_PATHS = new Set([
   "/finance/spending/monthly",
   "/finance/spending/yearly",
   "/finance/plan",
+  "/finance/review",
 ]);
 
 export function isPublicFinancePath(pathname: string): boolean {

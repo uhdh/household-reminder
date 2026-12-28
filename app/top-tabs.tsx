@@ -10,6 +10,7 @@ import {
   IconHouseLine,
   IconLinechartUpXaxisLine,
   IconReceiptLine,
+  IconTrophyLine,
 } from "@karrotmarket/react-monochrome-icon";
 
 const tabs = [
@@ -17,6 +18,7 @@ const tabs = [
   { label: "월별지출", href: "/finance/spending/monthly", Icon: IconCalendarLine, active: (pathname: string) => pathname.startsWith("/finance/spending/monthly") },
   { label: "세부 내역", href: "/finance/spending", Icon: IconReceiptLine, active: (pathname: string) => pathname === "/finance/spending" },
   { label: "연간 내역", href: "/finance/spending/yearly", Icon: IconBarchartSquareLine, active: (pathname: string) => pathname.startsWith("/finance/spending/yearly") },
+  { label: "연간 리뷰", href: "/finance/review", Icon: IconTrophyLine, active: (pathname: string) => pathname.startsWith("/finance/review") },
   { label: "미래 계획", href: "/finance/plan", Icon: IconLinechartUpXaxisLine, active: (pathname: string) => pathname.startsWith("/finance/plan") },
   { label: "설정", href: "/finance/spending/settings", Icon: IconGearLine, active: (pathname: string) => pathname.startsWith("/finance/spending/settings") || pathname === "/finance/upload" },
 ];
@@ -27,7 +29,7 @@ export function TopTabs() {
   // 가구가 없는 동안(온보딩·초대 수락)에는 탭을 눌러도 온보딩으로 되돌아오므로 숨긴다.
   if (pathname.startsWith("/onboarding") || pathname.startsWith("/invite") || (isApp && pathname === "/login")) return null;
   const visibleTabs = isApp
-    ? [{ ...tabs[1], label: "홈" }, tabs[0], tabs[2], tabs[3], tabs[4], tabs[5]]
+    ? [{ ...tabs[1], label: "홈" }, tabs[0], ...tabs.slice(2)]
     : tabs;
   return (
     <nav
