@@ -26,7 +26,8 @@ describe("buildYearReview", () => {
   });
 
   test("상여는 따로, 작년 12월 추가 급여와 환급은 불확실한 돈으로 본다", () => {
-    expect(r.recent).toEqual({ income: 500, expense: 300 });
+    expect(r.recentIncome).toBe(500);
+    expect(r.monthlyExpense).toBe(300);
     expect(r.bonus).toBe(1500);
     expect(r.uncertain).toBe(500);
   });
@@ -39,7 +40,7 @@ describe("buildYearReview", () => {
   test("매달 급여를 두 번 받는 집은 두 번째 급여도 평소 수입이다", () => {
     const twice = Array.from({ length: 6 }, (_, i) => [pay(`2026-${mm(i + 1)}-10`, 250), pay(`2026-${mm(i + 1)}-25`, 250), spend(`2026-${mm(i + 1)}-11`, 100)]).flat();
     const review = buildYearReview(twice, 2026, "2026-07-01")!;
-    expect(review.recent.income).toBe(500);
+    expect(review.recentIncome).toBe(500);
     expect(review.uncertain).toBe(0);
   });
 
@@ -47,7 +48,7 @@ describe("buildYearReview", () => {
     const small = Array.from({ length: 11 }, (_, i) => [pay(`2026-${mm(i + 1)}-03`, 10), pay(`2026-${mm(i + 1)}-04`, 20)]).flat();
     const review = buildYearReview([...txns, ...small], 2026, "2026-12-01")!;
     expect(review.bonus).toBe(1500);
-    expect(review.recent.income).toBe(530);
+    expect(review.recentIncome).toBe(530);
   });
 
   test("기록이 없으면 null", () => {
@@ -56,20 +57,28 @@ describe("buildYearReview", () => {
 });
 
 describe("planNextYear", () => {
-  const r = buildYearReview(txns, 2026, "2026-12-01")!;
+  // 월 지출 300 = 대출 200(고정) + 식비 100
+  const split = txns.flatMap((t) => (t.income ? [t] : [{ ...t, amount: 200, category: "대출원리금" }, { ...t, amount: 100 }]));
+  const r = buildYearReview(split, 2026, "2026-12-01", new Set(["대출원리금"]))!;
 
-  test("기본 + 지출 상한 + 불확실한 돈 + 모자란 돈 = 목표", () => {
-    const p = planNextYear(r, 10_000, 200);
-    expect(p).toEqual({ base: 500 * 12 + 1500 - 3600, fromCap: 1200, fromUncertain: 500, gap: 4400, monthlySetAside: 300 });
-    expect(p.base + p.fromCap + p.fromUncertain + p.gap).toBe(10_000);
+  test("고정비와 줄일 수 있는 지출을 나눈다", () => {
+    expect(r.categories.map((c) => [c.name, c.monthly, c.fixed])).toEqual([["대출원리금", 200, true], ["식비", 100, false]]);
+  });
+
+  test("기본 + 줄인 지출 + 불확실한 돈 + 모자란 돈 = 목표", () => {
+    const p = planNextYear(r, 5000, 20);
+    expect(p).toMatchObject({ base: 500 * 12 + 1500 - 3600, fromCut: 240, fromUncertain: 500, gap: 360, monthlySetAside: 220 });
+    expect(p.base + p.fromCut + p.fromUncertain + p.gap).toBe(5000);
+  });
+
+  test("지출만으로 채우려면 줄일 수 있는 돈의 몇 %인지", () => {
+    expect(planNextYear(r, 5000, 0).cutPctNeeded).toBe(50); // 모자란 600 / 식비 1200
+    expect(planNextYear(r, 10_000, 0).cutPctNeeded).toBeGreaterThan(100);
+    expect(planNextYear(r, 1000, 0)).toMatchObject({ gap: 0, cutPctNeeded: 0 });
   });
 
   test("몇 달만 기록한 해도 지출을 12개월로 맞춘다", () => {
     const late = buildYearReview(txns.filter((t) => t.date >= "2026-10-01"), 2026, "2026-12-01")!;
-    expect(planNextYear(late, 10_000, 300)).toMatchObject({ base: (500 - 300) * 12, fromCap: 0 });
-  });
-
-  test("목표를 넘으면 모자란 돈은 0", () => {
-    expect(planNextYear(r, 1000, 200).gap).toBe(0);
+    expect(planNextYear(late, 10_000, 0).base).toBe((500 - 300) * 12);
   });
 });

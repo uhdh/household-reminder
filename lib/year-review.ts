@@ -10,13 +10,16 @@ export type YearReview = {
   actual: { income: number; expense: number; monthCount: number };
   /** 예측한 달까지 더한 한 해 값 */
   total: { income: number; expense: number };
-  /** 최근 4개월 평균. 상여·추가 급여·환급은 뺀 평소 수입 */
-  recent: { income: number; expense: number };
+  /** 기록한 달의 월평균 지출 */
+  monthlyExpense: number;
+  /** 최근 4개월 평균 수입(상여·추가 급여·환급은 뺀 평소 수입) */
+  recentIncome: number;
   /** 올해 들어온 큰 상여 */
   bonus: number;
   /** 다시 들어온다는 보장이 없는 돈: 한 달에 두 번째로 들어온 급여와 세금 환급 */
   uncertain: number;
-  categories: { name: string; amount: number }[];
+  /** 많이 쓴 순. fixed는 대출·관리비처럼 마음대로 못 줄이는 지출 */
+  categories: { name: string; amount: number; monthly: number; fixed: boolean }[];
   incomeByPerson: { personId: string; amount: number }[];
 };
 
@@ -64,7 +67,7 @@ function findIrregularIncome(txns: ReviewTxn[], year: number) {
  * 한 해 결산. txns에는 그해와 전년도 거래를 넣고, 진행 중인 달(monthStart 이후)은 쓰지 않는다.
  * 마지막 기록 뒤의 달은 수입은 최근 평균, 지출은 그해 월평균으로 채운다. 기록이 없으면 null.
  */
-export function buildYearReview(txns: ReviewTxn[], year: number, monthStart: string): YearReview | null {
+export function buildYearReview(txns: ReviewTxn[], year: number, monthStart: string, fixedCategories: ReadonlySet<string> = new Set()): YearReview | null {
   const done = txns.filter((t) => t.date < monthStart && t.date < `${year + 1}-01-01`);
   const mine = done.filter((t) => t.date.startsWith(`${year}-`));
   if (mine.length === 0) return null;
@@ -72,19 +75,16 @@ export function buildYearReview(txns: ReviewTxn[], year: number, monthStart: str
   const { bonus, extra, refund } = findIrregularIncome(done, year);
   const irregular = (t: ReviewTxn) => bonus.has(t) || extra.has(t) || refund.has(t);
   const recorded = [...new Set(done.map((t) => t.date.slice(0, 7)))].sort().slice(-RECENT_MONTHS);
-  const inRecent = done.filter((t) => recorded.includes(t.date.slice(0, 7)));
-  const recent = {
-    income: sum(inRecent.filter((t) => t.income && !irregular(t)).map((t) => t.amount)) / recorded.length,
-    expense: sum(inRecent.filter((t) => !t.income).map((t) => t.amount)) / recorded.length,
-  };
+  const recentIncome = sum(done.filter((t) => t.income && !irregular(t) && recorded.includes(t.date.slice(0, 7))).map((t) => t.amount)) / recorded.length;
 
   const monthNumbers = [...new Set(mine.map((t) => Number(t.date.slice(5, 7))))].sort((a, b) => a - b);
   const income = sum(mine.filter((t) => t.income).map((t) => t.amount));
   const expense = sum(mine.filter((t) => !t.income).map((t) => t.amount));
+  const monthlyExpense = expense / monthNumbers.length;
   const last = monthNumbers[monthNumbers.length - 1];
   const months = Array.from({ length: 12 }, (_, i): ReviewMonth => {
     const month = i + 1;
-    if (month > last) return { month, income: recent.income, expense: expense / monthNumbers.length, forecast: true };
+    if (month > last) return { month, income: recentIncome, expense: monthlyExpense, forecast: true };
     const rows = mine.filter((t) => Number(t.date.slice(5, 7)) === month);
     return { month, income: sum(rows.filter((t) => t.income).map((t) => t.amount)), expense: sum(rows.filter((t) => !t.income).map((t) => t.amount)), forecast: false };
   });
@@ -101,10 +101,13 @@ export function buildYearReview(txns: ReviewTxn[], year: number, monthStart: str
     months,
     actual: { income, expense, monthCount: monthNumbers.length },
     total: { income: sum(months.map((m) => m.income)), expense: sum(months.map((m) => m.expense)) },
-    recent,
+    monthlyExpense,
+    recentIncome,
     bonus: sum([...bonus].filter((t) => t.date.startsWith(`${year}-`)).map((t) => t.amount)),
     uncertain: sum([...extra].filter(expectedAgain).map((t) => t.amount)) + sum([...refund].filter((t) => t.date.startsWith(`${year}-`)).map((t) => t.amount)),
-    categories: [...byCategory].map(([name, amount]) => ({ name, amount })).sort((a, b) => b.amount - a.amount),
+    categories: [...byCategory]
+      .map(([name, amount]) => ({ name, amount, monthly: amount / monthNumbers.length, fixed: fixedCategories.has(name) }))
+      .sort((a, b) => b.amount - a.amount),
     incomeByPerson: [...byPerson].map(([personId, amount]) => ({ personId, amount })).sort((a, b) => b.amount - a.amount),
   };
 }
@@ -112,22 +115,30 @@ export function buildYearReview(txns: ReviewTxn[], year: number, monthStart: str
 export type GoalPlan = {
   /** 올해처럼 쓰면 모이는 돈 */
   base: number;
-  /** 월 지출을 상한에 맞추면 더 모이는 돈(상한이 더 높으면 음수) */
-  fromCap: number;
+  /** 줄이기로 한 지출만큼 더 모이는 돈 */
+  fromCut: number;
   /** 추가 급여·환급이 다시 들어오면 더해지는 돈 */
   fromUncertain: number;
   /** 목표까지 모자란 돈(넘으면 0) */
   gap: number;
   /** 평소 달에 월급에서 먼저 떼어 둘 돈 */
   monthlySetAside: number;
+  /** 지출만 줄여서 목표를 채우려면 줄일 수 있는 돈의 몇 %를 줄여야 하는지. 100을 넘으면 지출만으로는 안 된다 */
+  cutPctNeeded: number | null;
 };
 
-/** 내년 목표까지의 길. 모두 원 단위. */
-export function planNextYear(review: YearReview, goal: number, monthlyCap: number): GoalPlan {
-  // 중간부터 기록한 해도 12개월 지출로 맞춘다.
-  const yearlyExpense = (review.total.expense / (review.actual.monthCount + review.months.filter((m) => m.forecast).length)) * 12;
-  const base = review.recent.income * 12 + review.bonus - yearlyExpense;
-  const fromCap = yearlyExpense - monthlyCap * 12;
-  const reached = base + fromCap + review.uncertain;
-  return { base, fromCap, fromUncertain: review.uncertain, gap: Math.max(0, goal - reached), monthlySetAside: Math.max(0, review.recent.income - monthlyCap) };
+/** 내년 목표까지의 길. 고정비는 그대로 두고, 줄일 수 있는 지출에서 한 달에 monthlyCut만큼 아낀다고 본다. 모두 원 단위. */
+export function planNextYear(review: YearReview, goal: number, monthlyCut: number): GoalPlan {
+  const base = review.recentIncome * 12 + review.bonus - review.monthlyExpense * 12;
+  const fromCut = monthlyCut * 12;
+  const flexible = sum(review.categories.filter((c) => !c.fixed).map((c) => c.monthly)) * 12;
+  const missing = Math.max(0, goal - base - review.uncertain);
+  return {
+    base,
+    fromCut,
+    fromUncertain: review.uncertain,
+    gap: Math.max(0, missing - fromCut),
+    monthlySetAside: Math.max(0, review.recentIncome - review.monthlyExpense + monthlyCut),
+    cutPctNeeded: flexible > 0 ? (missing / flexible) * 100 : null,
+  };
 }

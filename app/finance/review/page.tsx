@@ -1,6 +1,11 @@
+import { and, eq, isNotNull } from "drizzle-orm";
 import Link from "next/link";
 import { AppShell } from "@/components/ui";
 import { currentMonthStartKst } from "@/lib/completed-months";
+import { getDb } from "@/lib/db";
+import { assetItems, budgetCategories, uploads } from "@/lib/finance-db";
+import { classifyInvestmentSector } from "@/lib/finance-parse/investment-sector";
+import { buildInvestmentReview, type InvestmentSnapshot } from "@/lib/investment-review";
 import { resolveFinanceViewer } from "@/lib/require-household";
 import { countsInTotals, flowLabel, getActiveTransactionsInRange, toNum } from "@/lib/spending-queries";
 import { buildYearReview } from "@/lib/year-review";
@@ -20,7 +25,19 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
   const defaultYear = Number(monthStart.slice(5, 7)) <= 3 ? thisYear - 1 : thisYear;
   const year = /^20\d{2}$/.test(yearParam ?? "") ? Math.min(Number(yearParam), thisYear) : defaultYear;
 
-  const { transactions, displayNameByPerson } = await getActiveTransactionsInRange(householdId, `${year - 1}-01-01`, `${year + 1}-01-01`, personId);
+  const db = getDb();
+  const [{ transactions, displayNameByPerson }, budgetRows, investmentRows] = await Promise.all([
+    getActiveTransactionsInRange(householdId, `${year - 1}-01-01`, `${year + 1}-01-01`, personId),
+    db.select().from(budgetCategories).where(eq(budgetCategories.householdId, householdId)),
+    db
+      .select({ uploadId: uploads.id, personId: uploads.personId, uploadedAt: uploads.uploadedAt, category: assetItems.category, productName: assetItems.productName, sector: assetItems.sector, amount: assetItems.amount, costBasis: assetItems.costBasis })
+      .from(assetItems)
+      .innerJoin(uploads, eq(uploads.id, assetItems.uploadId))
+      .where(and(eq(assetItems.householdId, householdId), eq(assetItems.side, "asset"), isNotNull(assetItems.costBasis)))
+      .orderBy(uploads.uploadedAt),
+  ]);
+  // 설정의 고정비에 연간비용(1년에 한 번 나가는 돈)을 더해 "못 줄이는 돈"으로 본다. 연간 내역 화면도 연간비용을 따로 다룬다.
+  const fixed = new Set(["연간비용", ...budgetRows.filter((b) => b.kind === "고정비").map((b) => b.name)]);
   const review = buildYearReview(
     transactions.filter(countsInTotals).map((t) => ({
       date: t.txnDate,
@@ -31,8 +48,18 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
       description: t.description ?? "",
     })),
     year,
-    monthStart
+    monthStart,
+    fixed
   );
+
+  const snapshots = new Map<string, InvestmentSnapshot>();
+  for (const row of investmentRows) {
+    const snapshot = snapshots.get(row.uploadId) ?? { personId: row.personId, date: row.uploadedAt.toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" }), items: [] };
+    const name = row.productName ?? row.category;
+    snapshot.items.push({ name, sector: row.sector ?? classifyInvestmentSector(name) ?? "기타", value: toNum(row.amount), cost: toNum(row.costBasis!) });
+    snapshots.set(row.uploadId, snapshot);
+  }
+  const investment = buildInvestmentReview([...snapshots.values()], year);
 
   return (
     <AppShell size="wide" className="font-office text-ink">
@@ -48,7 +75,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
         </div>
       </div>
       {review ? (
-        <ReviewView key={year} review={review} showGoal={year >= defaultYear} names={Object.fromEntries(displayNameByPerson)} />
+        <ReviewView key={year} review={review} investment={investment} showGoal={year >= defaultYear} names={Object.fromEntries(displayNameByPerson)} />
       ) : (
         <FinanceEmptyState title={`${year}년 기록이 아직 없어요`} description="한 달이 끝난 뒤 파일을 올리면 그해를 정리해 드려요." />
       )}

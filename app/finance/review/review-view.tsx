@@ -2,42 +2,33 @@
 
 import { useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import type { InvestmentReview } from "@/lib/investment-review";
 import { planNextYear, type YearReview } from "@/lib/year-review";
+import { InvestmentSection } from "./investment-section";
+import { man, money } from "./money";
 
 const INCOME = "#2fbf8a";
 const EXPENSE = "#f2783c";
-const CAP = "#6aa9ff";
+const CUT = "#6aa9ff";
+const FIXED = "#8b93a1";
 const EXTRA = "#f0b429";
-const TOP_CATEGORIES = 8;
+const TOP_CATEGORIES = 10;
+const TOP_FLEXIBLE = 10;
+const REST = "그 밖의 항목";
+const PRESETS = [0, 10, 20, 30];
+/** 마음대로 고르기 어려운 지출은 한꺼번에 줄이기 버튼에서 뺀다(직접 조절은 가능). */
+const SKIP_PRESET = new Set(["병원", "경조사"]);
 
-const man = (won: number) => Math.round(won / 10_000);
-/** 7,365만원 / 1억 5,066만원 */
-function money(won: number): string {
-  const value = man(won);
-  const abs = Math.abs(value);
-  const eok = Math.floor(abs / 10_000);
-  const rest = abs % 10_000;
-  const text = eok === 0 ? `${rest.toLocaleString("ko-KR")}만원` : `${eok}억${rest ? ` ${rest.toLocaleString("ko-KR")}만` : ""}원`;
-  return value < 0 ? `-${text}` : text;
-}
+export function ReviewView({ review, investment, names, showGoal }: { review: YearReview; investment: InvestmentReview | null; names: Record<string, string>; /** 이미 지난 해의 '내년 목표'는 의미가 없어 숨긴다 */ showGoal: boolean }) {
+  const flexible = review.categories.filter((c) => !c.fixed);
+  const rows = flexible.slice(0, TOP_FLEXIBLE).map((c) => ({ name: c.name, monthly: c.monthly }));
+  const restMonthly = flexible.slice(TOP_FLEXIBLE).reduce((sum, c) => sum + c.monthly, 0);
+  if (restMonthly > 0) rows.push({ name: REST, monthly: restMonthly });
+  const presetCuts = (pct: number) => Object.fromEntries(rows.map((r) => [r.name, SKIP_PRESET.has(r.name) ? 0 : pct]));
 
-function Slider({ label, value, display, min, max, step, color, onChange, hint }: { label: string; value: number; display: string; min: number; max: number; step: number; color: string; onChange: (v: number) => void; hint?: string }) {
-  return (
-    <label className="block">
-      <span className="flex items-baseline justify-between gap-2">
-        <span className="text-[13px] font-semibold text-ink">{label}</span>
-        <span className="text-[20px] font-extrabold tabular-nums text-ink">{display}</span>
-      </span>
-      <input type="range" min={min} max={max} step={step} value={value} aria-valuetext={display} onChange={(e) => onChange(Number(e.target.value))} className="mt-2 w-full" style={{ accentColor: color }} />
-      {hint && <span className="mt-0.5 block text-[12px] text-ink-muted">{hint}</span>}
-    </label>
-  );
-}
-
-export function ReviewView({ review, names, showGoal }: { review: YearReview; names: Record<string, string>; /** 이미 지난 해의 '내년 목표'는 의미가 없어 숨긴다 */ showGoal: boolean }) {
-  const recentExpenseMan = Math.max(10, Math.round(man(review.recent.expense) / 10) * 10);
   const [goalMan, setGoalMan] = useState(10_000);
-  const [capMan, setCapMan] = useState(recentExpenseMan);
+  // 항목별로 올해 월평균에서 몇 %를 줄일지
+  const [cuts, setCuts] = useState<Record<string, number>>(() => presetCuts(20));
 
   const saved = review.total.income - review.total.expense;
   const rate = review.total.income > 0 ? (saved / review.total.income) * 100 : null;
@@ -48,16 +39,18 @@ export function ReviewView({ review, names, showGoal }: { review: YearReview; na
 
   const nextYear = review.year + 1;
   const goal = goalMan * 10_000;
-  const plan = planNextYear(review, goal, capMan * 10_000);
-  const reached = plan.base + plan.fromCap + plan.fromUncertain;
+  const monthlyCut = rows.reduce((sum, r) => sum + (r.monthly * (cuts[r.name] ?? 0)) / 100, 0);
+  const flexibleMonthly = rows.reduce((sum, r) => sum + r.monthly, 0);
+  const fixedMonthly = review.monthlyExpense - flexibleMonthly;
+  const plan = planNextYear(review, goal, monthlyCut);
+  const reached = plan.base + plan.fromCut + plan.fromUncertain;
   const steps = [
     { label: "올해처럼 쓰면", value: plan.base, color: INCOME },
-    { label: `월 지출을 ${capMan.toLocaleString("ko-KR")}만원으로`, value: plan.fromCap, color: CAP },
+    { label: "아래처럼 줄이면", value: plan.fromCut, color: CUT },
     { label: "추가 급여·세금 환급이 또 들어오면", value: plan.fromUncertain, color: EXTRA },
-  ].filter((s) => s.color !== EXTRA || s.value > 0);
-  // 상한이 올해 지출보다 높으면 그만큼 첫 막대를 줄여 전체 길이가 예상 저축액과 맞게 한다.
-  const barWidth = (s: { value: number; color: string }) => (Math.max(0, s.color === INCOME ? s.value + Math.min(0, plan.fromCap) : s.value) / scale) * 100;
+  ].filter((x) => x.color !== EXTRA || x.value > 0);
   const scale = Math.max(goal, reached, 1);
+  const activePreset = PRESETS.find((pct) => rows.every((r) => cuts[r.name] === presetCuts(pct)[r.name]));
 
   return (
     <div className="flex flex-col gap-4">
@@ -114,18 +107,22 @@ export function ReviewView({ review, names, showGoal }: { review: YearReview; na
         </section>
 
         <section className="seed-card p-5 shadow-none sm:p-6" aria-labelledby="review-categories">
-          <h2 id="review-categories" className="mb-3 text-[16px] font-extrabold text-ink">어디에 많이 썼나</h2>
+          <h2 id="review-categories" className="text-[16px] font-extrabold text-ink">어디에 많이 썼나</h2>
+          <p className="mb-3 mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ink-muted">
+            <span className="flex items-center gap-1"><span aria-hidden className="size-2.5 rounded-full" style={{ backgroundColor: FIXED }} />못 줄이는 돈 월 {money(fixedMonthly)}</span>
+            <span className="flex items-center gap-1"><span aria-hidden className="size-2.5 rounded-full" style={{ backgroundColor: EXPENSE }} />줄일 수 있는 돈 월 {money(flexibleMonthly)}</span>
+          </p>
           <ul className="flex flex-col gap-2.5">
             {top.map((c) => (
               <li key={c.name}>
                 <div className="flex justify-between gap-3 text-[13px]">
                   <span className="min-w-0 truncate font-semibold text-ink">{c.name}</span>
                   <span className="shrink-0 tabular-nums text-ink">
-                    {money(c.amount)} <span className="text-ink-muted">월 {man(c.amount / review.actual.monthCount).toLocaleString("ko-KR")}만</span>
+                    {money(c.amount)} <span className="text-ink-muted">월 {man(c.monthly).toLocaleString("ko-KR")}만</span>
                   </span>
                 </div>
                 <div className="mt-1 h-2 overflow-hidden rounded-full bg-bg-neutral-weak" aria-hidden>
-                  <div className="h-full rounded-full" style={{ width: `${(c.amount / top[0].amount) * 100}%`, backgroundColor: EXPENSE }} />
+                  <div className="h-full rounded-full" style={{ width: `${(c.amount / top[0].amount) * 100}%`, backgroundColor: c.fixed ? FIXED : EXPENSE }} />
                 </div>
               </li>
             ))}
@@ -133,65 +130,111 @@ export function ReviewView({ review, names, showGoal }: { review: YearReview; na
         </section>
       </div>
 
-      {showGoal && <section className="seed-card p-5 shadow-none sm:p-7" aria-labelledby="review-goal">
-        <h2 id="review-goal" className="text-[20px] font-extrabold text-ink">{nextYear}년에 {money(goal)} 모으기</h2>
-        <p className="mt-1 text-[14px] text-ink-muted" aria-live="polite">
-          {plan.gap > 0 ? <>이 계획이면 {money(reached)}. <b className="text-ink">매달 {money(plan.gap / 12)}씩 더 필요해요.</b></> : <b className="text-fg-positive">이 계획이면 {money(reached)}, 목표를 채울 수 있어요.</b>}
-        </p>
+      {investment && <InvestmentSection review={investment} />}
 
-        <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-[300px_1fr]">
-          <div className="flex flex-col gap-5">
-            <Slider label="목표" value={goalMan} display={money(goal)} min={1000} max={20_000} step={500} color={INCOME} onChange={setGoalMan} />
-            <Slider
-              label="한 달 지출 상한"
-              value={capMan}
-              display={`${capMan.toLocaleString("ko-KR")}만원`}
-              min={10}
-              max={Math.max(100, recentExpenseMan * 2)}
-              step={10}
-              color={CAP}
-              onChange={setCapMan}
-              hint={`최근 4개월 평균 ${money(review.recent.expense)}`}
-            />
+      {showGoal && (
+        <section className="seed-card p-5 shadow-none sm:p-7" aria-labelledby="review-goal">
+          <h2 id="review-goal" className="text-[20px] font-extrabold text-ink">{nextYear}년에 {money(goal)} 모으기</h2>
+          <p className="mt-1 text-[14px] text-ink-muted" aria-live="polite">
+            {plan.gap > 0 ? <>이 계획이면 {money(reached)}. <b className="text-ink">매달 {money(plan.gap / 12)}씩 더 필요해요.</b></> : <b className="text-fg-positive">이 계획이면 {money(reached)}, 목표를 채울 수 있어요.</b>}
+          </p>
+
+          <label className="mt-4 block max-w-md">
+            <span className="flex items-baseline justify-between gap-2">
+              <span className="text-[13px] font-semibold text-ink">목표</span>
+              <span className="text-[20px] font-extrabold tabular-nums text-ink">{money(goal)}</span>
+            </span>
+            <input type="range" min={1000} max={20_000} step={500} value={goalMan} aria-valuetext={money(goal)} onChange={(e) => setGoalMan(Number(e.target.value))} className="mt-2 w-full" style={{ accentColor: INCOME }} />
+          </label>
+
+          <div className="mt-4 flex h-4 overflow-hidden rounded-full bg-bg-neutral-weak" aria-hidden>
+            {steps.map((x) => <div key={x.color} className="h-full" style={{ width: `${(Math.max(0, x.value) / scale) * 100}%`, backgroundColor: x.color }} />)}
           </div>
-
-          <div>
-            <div className="flex h-4 overflow-hidden rounded-full bg-bg-neutral-weak" aria-hidden>
-              {steps.map((s) => <div key={s.color} className="h-full" style={{ width: `${barWidth(s)}%`, backgroundColor: s.color }} />)}
-            </div>
-            <ul className="mt-3 divide-y divide-hairline2 text-[14px]">
-              {steps.map((s) => (
-                <li key={s.color} className="flex items-center justify-between gap-3 py-2.5">
-                  <span className="flex min-w-0 items-center gap-2 text-ink"><span aria-hidden className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: s.color }} />{s.label}</span>
-                  <span className="shrink-0 font-bold tabular-nums text-ink">{s.color !== INCOME && s.value > 0 ? "+" : ""}{money(s.value)}</span>
-                </li>
-              ))}
-              <li className="flex items-center justify-between gap-3 py-2.5">
-                <span className="flex items-center gap-2 text-ink"><span aria-hidden className="size-2.5 shrink-0 rounded-full border border-stroke-neutral-subtle bg-bg-neutral-weak" />목표까지 모자란 돈</span>
-                <span className={`shrink-0 font-extrabold tabular-nums ${plan.gap > 0 ? "text-fg-critical" : "text-fg-positive"}`}>{plan.gap > 0 ? money(plan.gap) : "없음"}</span>
+          <ul className="mt-2 divide-y divide-hairline2 text-[14px]">
+            {steps.map((x) => (
+              <li key={x.color} className="flex items-center justify-between gap-3 py-2.5">
+                <span className="flex min-w-0 items-center gap-2 text-ink"><span aria-hidden className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: x.color }} />{x.label}</span>
+                <span className="shrink-0 font-bold tabular-nums text-ink">{x.color !== INCOME && x.value > 0 ? "+" : ""}{money(x.value)}</span>
               </li>
-            </ul>
-          </div>
-        </div>
-
-        <h3 className="mt-6 text-[15px] font-extrabold text-ink">이렇게 해 보세요</h3>
-        <ul className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-3">
-          {[
-            { title: "한 달 지출", value: `${capMan.toLocaleString("ko-KR")}만원까지`, note: "여행·운동·선물·쇼핑처럼 고를 수 있는 지출부터 줄여요." },
-            { title: "월급날 먼저 저축", value: `월 ${money(plan.monthlySetAside)}`, note: review.bonus > 0 ? `상여(올해 ${money(review.bonus)})는 모두 저축해요.` : "쓰고 남은 돈이 아니라 먼저 떼어 둬요." },
-            plan.gap > 0
-              ? { title: "더 벌어야 할 돈", value: `월 ${money(plan.gap / 12)}`, note: `어렵다면 목표를 ${money(Math.max(0, Math.floor(man(reached) / 500) * 500 * 10_000))}으로 낮춰 보세요.` }
-              : { title: "여유", value: money(reached - goal), note: "목표를 더 높여도 좋아요." },
-          ].map((x) => (
-            <li key={x.title} className="rounded-r3 bg-bg-neutral-weak p-4">
-              <p className="text-[12px] text-ink-muted">{x.title}</p>
-              <p className="mt-0.5 text-[18px] font-extrabold tabular-nums text-ink">{x.value}</p>
-              <p className="mt-1 text-[13px] leading-5 text-ink-muted">{x.note}</p>
+            ))}
+            <li className="flex items-center justify-between gap-3 py-2.5">
+              <span className="flex items-center gap-2 text-ink"><span aria-hidden className="size-2.5 shrink-0 rounded-full border border-stroke-neutral-subtle bg-bg-neutral-weak" />목표까지 모자란 돈</span>
+              <span className={`shrink-0 font-extrabold tabular-nums ${plan.gap > 0 ? "text-fg-critical" : "text-fg-positive"}`}>{plan.gap > 0 ? money(plan.gap) : "없음"}</span>
             </li>
-          ))}
-        </ul>
-        <p className="mt-4 text-[12px] leading-5 text-ink-muted">최근 4개월 평균 수입({money(review.recent.income)}){review.bonus > 0 ? "에 올해 상여를 더해" : "으로"} 계산했어요. 이사 같은 큰 지출은 들어 있지 않아요.</p>
-      </section>}
+          </ul>
+
+          {rows.length > 0 && (
+            <>
+              <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-[16px] font-extrabold text-ink">줄일 수 있는 돈만 조절해 보세요</h3>
+                  <p className="mt-0.5 text-[13px] text-ink-muted">대출·관리비·보험 같은 월 {money(fixedMonthly)}은 그대로 뒀어요.</p>
+                </div>
+                <div className="inline-flex rounded-r2 bg-bg-neutral-weak p-0.5 text-[13px] font-semibold" role="group" aria-label="한꺼번에 줄이기">
+                  {PRESETS.map((pct) => (
+                    <button key={pct} type="button" aria-pressed={activePreset === pct} onClick={() => setCuts(presetCuts(pct))} className={`min-h-9 rounded-r2 px-3 ${activePreset === pct ? "bg-bg-layer-default text-ink" : "text-ink-muted hover:text-ink"}`}>
+                      {pct === 0 ? "올해만큼" : `-${pct}%`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <ul className="mt-3 grid grid-cols-1 gap-x-8 gap-y-4 lg:grid-cols-2">
+                {rows.map((r) => {
+                  const pct = cuts[r.name] ?? 0;
+                  const target = `${man(r.monthly * (1 - pct / 100)).toLocaleString("ko-KR")}만원`;
+                  return (
+                    <li key={r.name}>
+                      <label className="block">
+                        <span className="flex items-baseline justify-between gap-3 text-[14px]">
+                          <span className="min-w-0 truncate font-semibold text-ink">{r.name}</span>
+                          <span className="shrink-0 tabular-nums text-ink-muted">
+                            월 {man(r.monthly).toLocaleString("ko-KR")}만{pct > 0 && <> → <b className="text-ink">{target}</b></>}
+                          </span>
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          step={5}
+                          value={100 - pct}
+                          aria-label={`${r.name} 한 달 목표`}
+                          aria-valuetext={`월 ${target}`}
+                          onChange={(e) => setCuts((prev) => ({ ...prev, [r.name]: 100 - Number(e.target.value) }))}
+                          className="mt-1 w-full"
+                          style={{ accentColor: EXPENSE }}
+                        />
+                      </label>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
+
+          <ul className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {[
+              { title: "한 달 지출", value: `${money(review.monthlyExpense - monthlyCut)}까지`, note: `고정 ${money(fixedMonthly)} + 조절 ${money(flexibleMonthly - monthlyCut)}` },
+              { title: "월급날 먼저 저축", value: `월 ${money(plan.monthlySetAside)}`, note: review.bonus > 0 ? `상여(올해 ${money(review.bonus)})는 모두 저축해요.` : "쓰고 남은 돈이 아니라 먼저 떼어 둬요." },
+              plan.gap > 0
+                ? {
+                    title: "더 벌어야 할 돈",
+                    value: `월 ${money(plan.gap / 12)}`,
+                    note: plan.cutPctNeeded === null || plan.cutPctNeeded > 100 ? "줄일 수 있는 돈을 다 아껴도 목표에는 모자라요." : `지출만으로 채우려면 줄일 수 있는 돈을 ${Math.ceil(plan.cutPctNeeded)}% 줄여야 해요.`,
+                  }
+                : { title: "여유", value: money(reached - goal), note: "목표를 더 높여도 좋아요." },
+            ].map((x) => (
+              <li key={x.title} className="rounded-r3 bg-bg-neutral-weak p-4">
+                <p className="text-[12px] text-ink-muted">{x.title}</p>
+                <p className="mt-0.5 text-[18px] font-extrabold tabular-nums text-ink">{x.value}</p>
+                <p className="mt-1 text-[13px] leading-5 text-ink-muted">{x.note}</p>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-4 text-[12px] leading-5 text-ink-muted">
+            최근 4개월 평균 수입({money(review.recentIncome)}){review.bonus > 0 ? "에 올해 상여를 더해" : "으로"} 계산했어요. 못 줄이는 돈은 설정의 고정비와 연간비용이에요.
+          </p>
+        </section>
+      )}
     </div>
   );
 }
